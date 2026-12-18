@@ -29,6 +29,6 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^9.39.4",
-    "eslint-config-next": "16.5.0"
+    "eslint-config-next": "16.5.3"
   }
 }
