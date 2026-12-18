@@ -12,14 +12,14 @@ importers:
         specifier: ^0.5.2
         version: 0.5.2
       fumadocs-core:
-        specifier: 17.0.1
-        version: 17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
+        specifier: 17.0.2
+        version: 17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
       fumadocs-mdx:
         specifier: 16.1.4
-        version: 16.1.4(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        version: 16.1.4(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       fumadocs-ui:
         specifier: 17.0.1
-        version: 17.0.1(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
+        version: 17.0.1(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
       next:
         specifier: 16.5.0
         version: 16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1585,8 +1585,8 @@ packages:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
     engines: {node: '>= 0.4'}
 
-  fumadocs-core@17.0.1:
-    resolution: {integrity: sha512-BVCF3XtDAaaxGtiiJp9S1lHtESXgmFThYhCoQffsjcaAPPtOrQWdgAXawiMf8tnhdRwmz1EfJfW0NiPwkJ6RWw==}
+  fumadocs-core@17.0.2:
+    resolution: {integrity: sha512-LJjFwF18MiSeEft9GV0m+biWuoXd2JWHOKs07LUD/zNN0VXd2MkSOLPJ0pGZpMU5Q42FDGWSl22j72yaPdISxA==}
     peerDependencies:
       '@fumari/oxc-wasm': 0.x.x
       '@mdx-js/mdx': '*'
@@ -4482,7 +4482,7 @@ snapshots:
     dependencies:
       is-callable: 1.2.7
 
-  fumadocs-core@17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7):
+  fumadocs-core@17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7):
     dependencies:
       '@fumari/image-size': 0.1.1
       '@pierre/highlights': 0.7.0
@@ -4520,7 +4520,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fumadocs-mdx@16.1.4(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
+  fumadocs-mdx@16.1.4(@types/mdast@4.0.4)(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
     dependencies:
       '@fumari/oxc-wasm': 0.1.0
       '@mdx-js/mdx': 3.1.1(supports-color@7.2.0)
@@ -4528,7 +4528,7 @@ snapshots:
       estree-util-build-jsx: 3.0.1
       estree-util-to-js: 2.0.0
       estree-util-value-to-estree: 3.5.0
-      fumadocs-core: 17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
+      fumadocs-core: 17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
       magic-string: 1.5.1
       picomatch: 4.0.7
       tinyexec: 1.5.1
@@ -4547,14 +4547,14 @@ snapshots:
       - '@oxc-project/types'
       - supports-color
 
-  fumadocs-ui@17.0.1(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5):
+  fumadocs-ui@17.0.1(@types/mdx@2.0.14)(@types/react@19.3.4)(fumadocs-core@17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7))(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5):
     dependencies:
       '@base-ui/react': 1.9.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@fuma-translate/react': 1.0.2(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@fumadocs/tailwind': 0.1.5(tailwindcss@4.3.5)
       class-variance-authority: 0.7.1
       cn: 0.5.2
-      fumadocs-core: 17.0.1(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
+      fumadocs-core: 17.0.2(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1(supports-color@7.2.0))(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(next@16.5.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(zod@4.6.7)
       next-themes: 0.4.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

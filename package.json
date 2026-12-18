@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "cn": "^0.5.2",
-    "fumadocs-core": "17.0.1",
+    "fumadocs-core": "17.0.2",
     "fumadocs-mdx": "16.1.4",
     "fumadocs-ui": "17.0.1",
     "next": "16.5.0",
