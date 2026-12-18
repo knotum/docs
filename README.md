@@ -1,45 +1,41 @@
-# docs
+# Knotum Docs
 
-This is a Next.js application generated with
-[Create Fumadocs](https://github.com/fuma-nama/fumadocs).
+The documentation site for Knotum products and APIs, built with
+[Fumadocs](https://fumadocs.dev) and [Next.js](https://nextjs.org).
 
-Run development server:
+## Quickstart
 
-```bash
-npm run dev
-# or
+With Node.js and pnpm installed, run the following commands from
+the repository root:
+
+```sh
+pnpm install
 pnpm dev
-# or
-yarn dev
 ```
 
-Open http://localhost:3000 with your browser to see the result.
+Open [localhost:3000/docs](http://localhost:3000/docs).
+You should see the documentation home page.
 
-## Explore
+## Edit a page
 
-In the project, you can see:
+Open [content/docs/index.mdx](content/docs/index.mdx) and change
+the title in the frontmatter:
 
-- `lib/source.ts`: Code for content source adapter, [`loader()`](https://fumadocs.dev/docs/headless/source-api) provides the interface to access your content.
-- `lib/layout.shared.tsx`: Shared options for layouts, optional but preferred to keep.
+```yaml
+title: My first documentation page
+```
 
-| Route                     | Description                                            |
-| ------------------------- | ------------------------------------------------------ |
-| `app/(home)`              | The route group for your landing page and other pages. |
-| `app/docs`                | The documentation layout and pages.                    |
-| `app/api/search/route.ts` | The Route Handler for search.                          |
+Save the file and check the updated title in your browser.
 
-### Fumadocs MDX
+See the [Fumadocs writing guide](https://fumadocs.dev/docs/next/markdown)
+to learn more about writing pages.
 
-Collections are defined with the [Macro API](https://fumadocs.dev/docs/mdx/macro) in `lib/source.ts`.
+## Content
 
-Read the [Introduction](https://fumadocs.dev/docs/mdx) for further details.
+Each product repository is the source of truth for its user documentation.
+Shared pages and site configuration belong in this repository.
 
-## Learn More
+## Contributing
 
-To learn more about Next.js and Fumadocs, take a look at the following
-resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js
-  features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [Fumadocs](https://fumadocs.dev) - learn about Fumadocs
+Feedback, corrections, and improvements are welcome.
+Feel free to open an issue or submit a pull request.
