@@ -13,19 +13,20 @@ pnpm install
 pnpm dev
 ```
 
-Open [localhost:3000/docs](http://localhost:3000/docs).
+Open [localhost:3000](http://localhost:3000).
 You should see the documentation home page.
 
 ## Edit a page
 
-Open [content/docs/index.mdx](content/docs/index.mdx) and change
+Open [content/docs/sheetsmith/index.md](content/docs/sheetsmith/index.md) and change
 the title in the frontmatter:
 
 ```yaml
 title: My first documentation page
 ```
 
-Save the file and check the updated title in your browser.
+Save the file and check the updated title in both the page heading
+and the sidebar.
 
 See the [Fumadocs writing guide](https://fumadocs.dev/docs/next/markdown)
 to learn more about writing pages.

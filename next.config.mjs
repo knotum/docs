@@ -1,4 +1,4 @@
-import { createMDX } from 'fumadocs-mdx/next';
+import { createMDX } from "fumadocs-mdx/next";
 
 const withMDX = createMDX();
 
@@ -8,12 +8,12 @@ const config = {
   async rewrites() {
     return [
       {
-        source: '/docs/:path*.md',
-        destination: '/llms.mdx/docs/:path*.md',
+        source: "/:product(sheetsmith|api)/:path*.md",
+        destination: "/llms.mdx/:product/:path*.md",
       },
       {
-        source: '/docs/:path*.txt',
-        destination: '/llms.mdx/docs/:path*.txt',
+        source: "/:product(sheetsmith|api)/:file(llms|llms-full).txt",
+        destination: "/llms.mdx/:product/:file.txt",
       },
     ];
   },

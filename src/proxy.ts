@@ -1,24 +1,25 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { isMarkdownPreferred, rewritePath } from 'fumadocs-core/negotiation';
-import { docsRoute } from '@/lib/shared';
+import { NextRequest, NextResponse } from "next/server";
+import { isMarkdownPreferred } from "fumadocs-core/negotiation";
 
-const { rewrite: rewriteDocs } = rewritePath(
-  `${docsRoute}{/*path}`,
-  `/llms.mdx${docsRoute}{/*path}.md`,
-);
+export const config = {
+  matcher: ["/sheetsmith/:path*", "/api/:path*"],
+};
 
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  // files like `/docs/page.md` are served by the rewrites of the Next.js config
-  const result =
-    isMarkdownPreferred(request) && !/\.(md|txt)$/.test(pathname) && rewriteDocs(pathname);
 
-  if (result) {
-    return NextResponse.rewrite(new URL(result, request.nextUrl), {
-      // this URL has two representations, selected by `Accept`
-      headers: { Vary: 'Accept' },
-    });
+  if (
+    pathname === "/api/search" ||
+    /\.(md|txt)$/.test(pathname) ||
+    !isMarkdownPreferred(request)
+  ) {
+    return NextResponse.next();
   }
 
-  return NextResponse.next();
+  return NextResponse.rewrite(
+    new URL(`/llms.mdx${pathname}.md`, request.nextUrl),
+    {
+      headers: { Vary: "Accept" },
+    },
+  );
 }
