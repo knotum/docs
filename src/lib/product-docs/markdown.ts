@@ -1,0 +1,315 @@
+import GithubSlugger from "github-slugger";
+import type {
+  Definition,
+  Heading as HeadingNode,
+  Html,
+  Image,
+  Link,
+  Nodes,
+  Root,
+} from "mdast";
+import {
+  fromMarkdown,
+  type CompileContext,
+  type Extension,
+  type Token,
+} from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { toString } from "mdast-util-to-string";
+import { gfm } from "micromark-extension-gfm";
+import { error, warning, type Diagnostic } from "./diagnostics.ts";
+
+export interface PageHeading {
+  readonly depth: number;
+  readonly text: string;
+  /** Anchor id as GitHub assigns it, including `-1` suffixes for repeats. */
+  readonly id: string;
+  readonly line: number;
+}
+
+/** Source range of a link destination, in UTF-16 code units. */
+export interface SourceRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export type LinkUse = "link" | "image";
+
+/**
+ * A link or image destination written in the page.
+ *
+ * `definition` covers reference-style links: `[text][ref]` and `![alt][ref]`
+ * share the destination of `[ref]: target`, so the definition carries the
+ * uses of every reference to it.
+ */
+export interface LinkOccurrence {
+  readonly kind: "link" | "image" | "definition" | "autolink";
+  /** Destination with escapes and character references decoded. */
+  readonly url: string;
+  readonly uses: readonly LinkUse[];
+  readonly line: number;
+  readonly column: number;
+  /** Where the destination text sits in the source; absent for autolinks. */
+  readonly range?: SourceRange;
+}
+
+export interface PageAnalysis {
+  /** The analysed source, without a byte order mark. */
+  readonly source: string;
+  /** Text of the opening H1, or `undefined` when the page has none. */
+  readonly title?: string;
+  readonly headings: readonly PageHeading[];
+  readonly links: readonly LinkOccurrence[];
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+const FRONTMATTER = /^(?:---|\+\+\+)[ \t]*\r?\n/;
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+
+/**
+ * Parses a portable Markdown page (CommonMark with GitHub extensions) and
+ * extracts what publication needs: the title from the first H1, heading
+ * anchors, and every link and image destination with its source range.
+ * Code blocks and inline code never produce links.
+ */
+export function analyzePage(source: string, file: string): PageAnalysis {
+  const text = source.replace(/^\uFEFF/, "");
+  const { tree, ranges } = parse(text);
+  const diagnostics: Diagnostic[] = [];
+  const at = (node: Nodes) => ({
+    file,
+    line: node.position?.start.line,
+    column: node.position?.start.column,
+  });
+
+  if (FRONTMATTER.test(text)) {
+    diagnostics.push(
+      error(
+        "page/frontmatter",
+        "Pages must not start with frontmatter. The title comes from the first H1 and navigation from the manifest.",
+        { file, line: 1, column: 1 },
+      ),
+    );
+  }
+
+  const headings = collectHeadings(tree);
+  const title = readTitle(tree, file, at, diagnostics);
+
+  for (const heading of headings.slice(1)) {
+    if (heading.depth === 1 && title !== undefined) {
+      diagnostics.push(
+        warning(
+          "page/multiple-h1",
+          `The page has another H1 "${heading.text}". Only the first H1 is the page title; use H2 for sections.`,
+          { file, line: heading.line, column: 1 },
+        ),
+      );
+    }
+  }
+
+  const links: LinkOccurrence[] = [];
+  const uses = collectReferenceUses(tree);
+
+  walk(tree, (node) => {
+    switch (node.type) {
+      case "html":
+        checkHtml(node, at(node), diagnostics);
+        break;
+      case "link":
+      case "image":
+      case "definition":
+        links.push(toOccurrence(node, ranges.get(node), uses));
+        break;
+    }
+  });
+
+  return { source: text, title, headings, links, diagnostics };
+}
+
+/**
+ * Returns the GitHub anchor ids of a Markdown file. Used to validate
+ * fragments that point into repository files outside the published pages.
+ */
+export function headingIds(source: string): Set<string> {
+  const { tree } = parse(source.replace(/^\uFEFF/, ""));
+  return new Set(collectHeadings(tree).map((heading) => heading.id));
+}
+
+function parse(text: string): {
+  tree: Root;
+  ranges: WeakMap<Nodes, SourceRange>;
+} {
+  const ranges = new WeakMap<Nodes, SourceRange>();
+
+  // Records the exact destination text so it can be rewritten in place.
+  // Mirrors the default handler, which only stores the decoded URL.
+  function onExitDestination(this: CompileContext, token: Token): undefined {
+    const url = this.resume();
+    const node = this.stack.at(-1);
+
+    if (
+      node &&
+      (node.type === "link" ||
+        node.type === "image" ||
+        node.type === "definition")
+    ) {
+      node.url = url;
+      ranges.set(node, { start: token.start.offset, end: token.end.offset });
+    }
+  }
+
+  const destinations: Extension = {
+    exit: {
+      resourceDestinationString: onExitDestination,
+      definitionDestinationString: onExitDestination,
+    },
+  };
+
+  const tree = fromMarkdown(text, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown(), destinations],
+  });
+
+  return { tree, ranges };
+}
+
+function collectHeadings(tree: Root): PageHeading[] {
+  const slugger = new GithubSlugger();
+  const headings: PageHeading[] = [];
+
+  walk(tree, (node) => {
+    if (node.type !== "heading") return;
+    const text = headingText(node);
+    headings.push({
+      depth: node.depth,
+      text,
+      id: slugger.slug(text),
+      line: node.position?.start.line ?? 0,
+    });
+  });
+
+  return headings;
+}
+
+function readTitle(
+  tree: Root,
+  file: string,
+  at: (node: Nodes) => { file: string; line?: number; column?: number },
+  diagnostics: Diagnostic[],
+): string | undefined {
+  const first = tree.children.find(
+    (node) => node.type !== "definition" && !isCommentOnly(node),
+  );
+
+  if (first?.type === "heading" && first.depth === 1) {
+    const title = headingText(first);
+    if (title) return title;
+
+    diagnostics.push(
+      error("page/missing-title", "The opening H1 has no text.", at(first)),
+    );
+    return undefined;
+  }
+
+  let laterH1: HeadingNode | undefined;
+  walk(tree, (node) => {
+    if (!laterH1 && node.type === "heading" && node.depth === 1) laterH1 = node;
+  });
+
+  diagnostics.push(
+    laterH1
+      ? error(
+          "page/title-not-first",
+          "Content appears before the first H1. Start the page with its H1 title.",
+          first ? at(first) : { file },
+        )
+      : error(
+          "page/missing-title",
+          "Add an H1 heading at the top of the page. It becomes the page title, even when the manifest sets a navigation label.",
+          { file, line: 1, column: 1 },
+        ),
+  );
+  return undefined;
+}
+
+function headingText(node: HeadingNode): string {
+  return toString(node).replace(/\s+/g, " ").trim();
+}
+
+function collectReferenceUses(tree: Root): Map<string, Set<LinkUse>> {
+  const uses = new Map<string, Set<LinkUse>>();
+
+  walk(tree, (node) => {
+    if (node.type !== "linkReference" && node.type !== "imageReference") return;
+    const set = uses.get(node.identifier) ?? new Set<LinkUse>();
+    set.add(node.type === "imageReference" ? "image" : "link");
+    uses.set(node.identifier, set);
+  });
+
+  return uses;
+}
+
+function toOccurrence(
+  node: Link | Image | Definition,
+  range: SourceRange | undefined,
+  referenceUses: Map<string, Set<LinkUse>>,
+): LinkOccurrence {
+  const line = node.position?.start.line ?? 0;
+  const column = node.position?.start.column ?? 0;
+
+  if (node.type === "definition") {
+    const uses = [...(referenceUses.get(node.identifier) ?? [])].sort();
+    // An unused definition still ships in the page source; check it as a link.
+    return {
+      kind: "definition",
+      url: node.url,
+      uses: uses.length > 0 ? uses : ["link"],
+      line,
+      column,
+      ...(range ? { range } : {}),
+    };
+  }
+
+  const use: LinkUse = node.type === "image" ? "image" : "link";
+  // Links without a destination range come from `<https://…>` or GFM
+  // literals such as `www.example.com`.
+  const kind = range || node.type === "image" || isEmptyResource(node)
+    ? node.type
+    : "autolink";
+
+  return { kind, url: node.url, uses: [use], line, column, ...(range ? { range } : {}) };
+}
+
+/** `[text]()` and `[text](<>)` have no destination text but are not autolinks. */
+function isEmptyResource(node: Link): boolean {
+  return node.url === "";
+}
+
+function checkHtml(
+  node: Html,
+  location: { file: string; line?: number; column?: number },
+  diagnostics: Diagnostic[],
+): void {
+  if (isCommentOnly(node)) return;
+
+  diagnostics.push(
+    error(
+      "page/raw-html",
+      "Raw HTML is not published. Use Markdown instead; HTML comments are allowed.",
+      location,
+    ),
+  );
+}
+
+function isCommentOnly(node: Nodes): boolean {
+  return (
+    node.type === "html" && node.value.replace(HTML_COMMENT, "").trim() === ""
+  );
+}
+
+function walk(node: Nodes, visit: (node: Nodes) => void): void {
+  visit(node);
+  if ("children" in node) {
+    for (const child of node.children) walk(child, visit);
+  }
+}

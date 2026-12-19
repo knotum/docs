@@ -1,0 +1,238 @@
+import { describe, expect, it } from "vitest";
+import {
+  analyzePage,
+  headingIds,
+  type PageAnalysis,
+} from "@/lib/product-docs/markdown";
+
+const FILE = "docs/public/guide.md";
+
+function analyze(source: string): PageAnalysis {
+  return analyzePage(source, FILE);
+}
+
+function codes(analysis: PageAnalysis): string[] {
+  return analysis.diagnostics.map((d) => `${d.severity}:${d.code}`);
+}
+
+/** Text that each destination range covers in the analysed source. */
+function destinations(analysis: PageAnalysis): (string | undefined)[] {
+  return analysis.links.map((link) =>
+    link.range ? analysis.source.slice(link.range.start, link.range.end) : undefined,
+  );
+}
+
+describe("analyzePage titles", () => {
+  it("uses the opening ATX H1 as plain-text title", () => {
+    const analysis = analyze("# Build *your* `first` worksheet\n\nText.\n");
+
+    expect(analysis.title).toBe("Build your first worksheet");
+    expect(analysis.diagnostics).toEqual([]);
+  });
+
+  it("accepts a setext H1", () => {
+    expect(analyze("Getting started\n===============\n\nText.\n").title).toBe(
+      "Getting started",
+    );
+  });
+
+  it("allows HTML comments and link definitions before the H1", () => {
+    const analysis = analyze(
+      "<!-- markdownlint-disable MD041 -->\n\n[ref]: other.md\n\n# Title\n",
+    );
+
+    expect(analysis.title).toBe("Title");
+    expect(analysis.diagnostics).toEqual([]);
+  });
+
+  it("rejects a page without an H1", () => {
+    const analysis = analyze("## Section\n\nText.\n");
+
+    expect(analysis.title).toBeUndefined();
+    expect(codes(analysis)).toEqual(["error:page/missing-title"]);
+    expect(analysis.diagnostics[0]).toMatchObject({ file: FILE, line: 1 });
+  });
+
+  it("rejects an empty page", () => {
+    expect(codes(analyze(""))).toEqual(["error:page/missing-title"]);
+  });
+
+  it("rejects an H1 without text", () => {
+    expect(codes(analyze("#\n\nText.\n"))).toEqual(["error:page/missing-title"]);
+  });
+
+  it("rejects content before the first H1", () => {
+    const analysis = analyze("Intro paragraph.\n\n# Title\n");
+
+    expect(analysis.title).toBeUndefined();
+    expect(codes(analysis)).toEqual(["error:page/title-not-first"]);
+    expect(analysis.diagnostics[0]).toMatchObject({ line: 1, column: 1 });
+  });
+
+  it("rejects frontmatter", () => {
+    const analysis = analyze("---\ntitle: Start\n---\n\n# Start\n");
+
+    expect(codes(analysis)).toContain("error:page/frontmatter");
+  });
+
+  it("warns about further H1 headings", () => {
+    const analysis = analyze("# Title\n\nText.\n\n# Another\n");
+
+    expect(analysis.title).toBe("Title");
+    expect(codes(analysis)).toEqual(["warning:page/multiple-h1"]);
+    expect(analysis.diagnostics[0]?.line).toBe(5);
+  });
+});
+
+describe("analyzePage headings", () => {
+  it("assigns GitHub anchor ids", () => {
+    const analysis = analyze(
+      [
+        "# Text, math and gaps",
+        "## Formulas",
+        "## Formulas",
+        "### The `check` command",
+        "## Über uns",
+        "> ## Quoted heading",
+      ].join("\n\n"),
+    );
+
+    expect(analysis.headings.map((h) => [h.depth, h.id])).toEqual([
+      [1, "text-math-and-gaps"],
+      [2, "formulas"],
+      [2, "formulas-1"],
+      [3, "the-check-command"],
+      [2, "über-uns"],
+      [2, "quoted-heading"],
+    ]);
+  });
+
+  it("exposes anchor ids for repository Markdown files", () => {
+    expect(headingIds("# Readme\n\n## Quickstart\n\n## Quickstart\n")).toEqual(
+      new Set(["readme", "quickstart", "quickstart-1"]),
+    );
+  });
+});
+
+describe("analyzePage HTML", () => {
+  it.each([
+    ["an HTML block", "# T\n\n<div>Box</div>\n"],
+    ["inline HTML", "# T\n\nLine<br>break\n"],
+    ["a script", "# T\n\n<script>alert(1)</script>\n"],
+    ["an image tag", '# T\n\n<img src="assets/a.png">\n'],
+    ["a comment with HTML", "# T\n\n<!-- note --><b>x</b>\n"],
+  ])("rejects %s", (_name, source) => {
+    expect(codes(analyze(source))).toEqual(["error:page/raw-html"]);
+  });
+
+  it("allows HTML comments anywhere", () => {
+    expect(analyze("# T\n\nText <!-- inline --> here.\n\n<!--\nblock\n-->\n").diagnostics).toEqual([]);
+  });
+
+  it("ignores HTML inside code", () => {
+    expect(analyze("# T\n\n`<br>`\n\n```html\n<div></div>\n```\n").diagnostics).toEqual([]);
+  });
+});
+
+describe("analyzePage links", () => {
+  it("collects inline links and images with their destination ranges", () => {
+    const analysis = analyze(
+      '# T\n\nSee [math](text-math.md#formulas "Formulas") and ![Plot](assets/plot.png).\n',
+    );
+
+    expect(analysis.links).toMatchObject([
+      { kind: "link", url: "text-math.md#formulas", uses: ["link"], line: 3, column: 5 },
+      { kind: "image", url: "assets/plot.png", uses: ["image"], line: 3 },
+    ]);
+    expect(destinations(analysis)).toEqual(["text-math.md#formulas", "assets/plot.png"]);
+  });
+
+  it("decodes escapes but keeps the raw range", () => {
+    const analysis = analyze("# T\n\n[a](a\\_b.md) [b](<with space.md>) [c](caf&eacute;.md)\n");
+
+    expect(analysis.links.map((l) => l.url)).toEqual([
+      "a_b.md",
+      "with space.md",
+      "café.md",
+    ]);
+    expect(destinations(analysis)).toEqual(["a\\_b.md", "with space.md", "caf&eacute;.md"]);
+  });
+
+  it("records definitions with the uses of their references", () => {
+    const analysis = analyze(
+      [
+        "# T",
+        "[Guide][guide], ![Logo][logo], [again][LOGO] and [unused] text.",
+        "[guide]: authoring.md",
+        "[logo]: assets/logo.png",
+        "[spare]: spare.md",
+      ].join("\n\n"),
+    );
+
+    expect(analysis.links.map((l) => [l.kind, l.url, l.uses])).toEqual([
+      ["definition", "authoring.md", ["link"]],
+      ["definition", "assets/logo.png", ["image", "link"]],
+      ["definition", "spare.md", ["link"]],
+    ]);
+    expect(destinations(analysis)).toEqual(["authoring.md", "assets/logo.png", "spare.md"]);
+  });
+
+  it("marks autolinks, which have no destination to rewrite", () => {
+    const analysis = analyze("# T\n\n<https://example.com/a> and www.example.org\n");
+
+    expect(analysis.links.map((l) => [l.kind, l.url, l.range])).toEqual([
+      ["autolink", "https://example.com/a", undefined],
+      ["autolink", "http://www.example.org", undefined],
+    ]);
+  });
+
+  it("keeps empty destinations as links without a range", () => {
+    const analysis = analyze("# T\n\n[a]() [b](<>)\n");
+
+    expect(analysis.links.map((l) => [l.kind, l.url, l.range])).toEqual([
+      ["link", "", undefined],
+      ["link", "", undefined],
+    ]);
+  });
+
+  it("finds both the image and the link of a linked image", () => {
+    const analysis = analyze("# T\n\n[![Preview](assets/a.png)](assets/a.pdf)\n");
+
+    expect(analysis.links.map((l) => [l.kind, l.url])).toEqual([
+      ["link", "assets/a.pdf"],
+      ["image", "assets/a.png"],
+    ]);
+    expect(destinations(analysis)).toEqual(["assets/a.pdf", "assets/a.png"]);
+  });
+
+  it("ignores link syntax in code", () => {
+    const analysis = analyze(
+      "# T\n\nUse `[text](https://…)` here.\n\n```md\n[x](missing.md)\n```\n\n    [y](indented.md)\n",
+    );
+
+    expect(analysis.links).toEqual([]);
+  });
+
+  it("finds links in headings, tables, lists and footnotes", () => {
+    const analysis = analyze(
+      [
+        "# [Title](a.md)",
+        "| A | B |\n| - | - |\n| [b](b.md) | c |",
+        "- [c](c.md)",
+        "Note[^1].",
+        "[^1]: See [d](d.md).",
+      ].join("\n\n"),
+    );
+
+    expect(analysis.links.map((l) => l.url)).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+    expect(analysis.title).toBe("Title");
+  });
+
+  it("keeps ranges exact with CRLF, tabs, astral characters and a BOM", () => {
+    const source = "\uFEFF# T 🧪\r\n\r\n- 😀\t[a](one.md)\r\n\r\n[b]:\ttwo.md\r\n\r\n[x][b]\r\n";
+    const analysis = analyze(source);
+
+    expect(analysis.source.startsWith("#")).toBe(true);
+    expect(destinations(analysis)).toEqual(["one.md", "two.md"]);
+  });
+});
