@@ -188,16 +188,27 @@ export interface StageResult {
 }
 
 /**
- * Writes a staged release to `<root>/<product>/<commit>`. The directory
- * appears complete or not at all: files go to a temporary sibling first.
- * Staging never activates a release.
+ * Directory name of a staged release. Only Git snapshots match their commit
+ * exactly, so previews from other sources get a suffix and never replace a
+ * release staged from Git.
+ */
+export function stagedDirectoryName(staged: StagedRelease): string {
+  const { snapshot } = staged.manifest.source;
+  return snapshot === "git" ? staged.commit : `${staged.commit}.${snapshot}`;
+}
+
+/**
+ * Writes a staged release to `<root>/<product>/<commit>`, or to
+ * `<commit>.working-tree` for previews. The directory appears complete or
+ * not at all: files go to a temporary sibling first. Staging never
+ * activates a release.
  */
 export async function writeStagedRelease(
   staged: StagedRelease,
   root: string,
 ): Promise<StageResult> {
   const productDirectory = join(root, staged.product);
-  const directory = join(productDirectory, staged.commit);
+  const directory = join(productDirectory, stagedDirectoryName(staged));
   const release = staged.files.get(RELEASE_FILE);
   if (!release) throw new Error(`The staged release has no ${RELEASE_FILE}.`);
 
@@ -213,6 +224,8 @@ export async function writeStagedRelease(
     () => false,
   );
   const temporary = join(productDirectory, `.${staged.commit}.${randomUUID()}.tmp`);
+  const previous = join(productDirectory, `.${staged.commit}.${randomUUID()}.old`);
+  let moved = false;
 
   try {
     for (const [path, content] of staged.files) {
@@ -225,9 +238,10 @@ export async function writeStagedRelease(
     }
 
     if (exists) {
-      const previous = join(productDirectory, `.${staged.commit}.${randomUUID()}.old`);
       await rename(directory, previous);
+      moved = true;
       await rename(temporary, directory);
+      moved = false;
       await rm(previous, { recursive: true, force: true });
       return { directory, status: "replaced" };
     }
@@ -236,6 +250,8 @@ export async function writeStagedRelease(
     return { directory, status: "created" };
   } catch (cause) {
     await rm(temporary, { recursive: true, force: true });
+    // Put the earlier release back if the new one could not take its place.
+    if (moved) await rename(previous, directory);
     throw cause;
   }
 }

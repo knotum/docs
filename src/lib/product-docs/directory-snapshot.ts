@@ -1,5 +1,5 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import {
   FileIndex,
   type FileEntry,
@@ -26,6 +26,7 @@ export interface DirectorySnapshotOptions {
 export class DirectorySnapshot implements RepositorySnapshot {
   readonly commit: string;
   readonly source = "working-tree" as const;
+  /** Root with symbolic links resolved. */
   readonly #root: string;
   readonly #index: FileIndex;
 
@@ -39,15 +40,20 @@ export class DirectorySnapshot implements RepositorySnapshot {
     root: string,
     options: DirectorySnapshotOptions,
   ): Promise<DirectorySnapshot> {
-    const paths = options.paths ?? (await walk(root));
+    const realRoot = await realpath(root);
+    const paths = options.paths ?? (await walk(realRoot));
     const entries: FileEntry[] = [];
 
     for (const path of paths) {
-      const stats = await lstat(join(root, ...path.split("/"))).catch(
-        () => undefined,
-      );
+      const full = join(realRoot, ...path.split("/"));
+      const stats = await lstat(full).catch(() => undefined);
+      // lstat follows symbolic links in parent directories. A path whose
+      // parent leads elsewhere is not a regular file of this repository.
+      const parent = await realpath(dirname(full)).catch(() => undefined);
+      const contained = parent !== undefined && isInside(realRoot, parent);
+
       // Deleted tracked files, sockets and devices are not content.
-      if (stats?.isSymbolicLink()) {
+      if (stats && (!contained || stats.isSymbolicLink())) {
         entries.push({ path, kind: "symlink", size: 0 });
       } else if (stats?.isFile()) {
         entries.push({ path, kind: "file", size: stats.size });
@@ -57,7 +63,7 @@ export class DirectorySnapshot implements RepositorySnapshot {
       }
     }
 
-    return new DirectorySnapshot(root, options.commit, new FileIndex(entries));
+    return new DirectorySnapshot(realRoot, options.commit, new FileIndex(entries));
   }
 
   async listFiles(): Promise<FileIndex> {
@@ -65,12 +71,21 @@ export class DirectorySnapshot implements RepositorySnapshot {
   }
 
   async readFile(path: string): Promise<Uint8Array> {
-    // Only listed regular files are readable, so paths cannot escape the root.
     if (this.#index.get(path)?.kind !== "file") {
       throw new Error(`No regular file at ${path}`);
     }
-    return new Uint8Array(await readFile(join(this.#root, ...path.split("/"))));
+
+    // Check again in case the tree changed after the listing.
+    const full = await realpath(join(this.#root, ...path.split("/")));
+    if (!isInside(this.#root, full)) {
+      throw new Error(`${path} resolves outside the repository`);
+    }
+    return new Uint8Array(await readFile(full));
   }
+}
+
+function isInside(root: string, path: string): boolean {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
 async function walk(root: string, prefix = ""): Promise<string[]> {

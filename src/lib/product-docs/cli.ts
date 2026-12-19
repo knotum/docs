@@ -35,7 +35,8 @@ Options:
   --commit <rev>             Commit to import (default: HEAD).
   --repository <owner/name>  GitHub repository (default: the origin remote).
   --working-tree             Read files from disk instead of the commit. The
-                             release is still attributed to --commit.
+                             release is attributed to --commit and staged as
+                             a preview in <commit>.working-tree.
   --out <dir>                Staging root for "stage"
                              (default: ${DEFAULT_STAGING_DIRECTORY}).
   --origin <url>             Public origin for absolute links in exports

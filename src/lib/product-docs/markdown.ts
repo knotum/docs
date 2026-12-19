@@ -40,12 +40,14 @@ export type LinkUse = "link" | "image";
  *
  * `definition` covers reference-style links: `[text][ref]` and `![alt][ref]`
  * share the destination of `[ref]: target`, so the definition carries the
- * uses of every reference to it.
+ * uses of every reference to it. `autolink` is `<https://…>`; `literal` is a
+ * GitHub autolink literal such as `www.example.com` in prose.
  */
 export interface LinkOccurrence {
-  readonly kind: "link" | "image" | "definition" | "autolink";
+  readonly kind: "link" | "image" | "definition" | "autolink" | "literal";
   /** Destination with escapes and character references decoded. */
   readonly url: string;
+  /** How the destination renders; empty for a definition nobody references. */
   readonly uses: readonly LinkUse[];
   readonly line: number;
   readonly column: number;
@@ -118,7 +120,7 @@ export function analyzePage(source: string, file: string): PageAnalysis {
       case "link":
       case "image":
       case "definition":
-        links.push(toOccurrence(node, ranges.get(node), uses));
+        links.push(toOccurrence(node, ranges.get(node), uses, text));
         break;
     }
   });
@@ -179,11 +181,11 @@ function collectHeadings(tree: Root): PageHeading[] {
 
   walk(tree, (node) => {
     if (node.type !== "heading") return;
-    const text = headingText(node);
     headings.push({
       depth: node.depth,
-      text,
-      id: slugger.slug(text),
+      text: headingText(node),
+      // Like GitHub and Fumadocs: raw text, no image alt, whitespace kept.
+      id: slugger.slug(toString(node, { includeImageAlt: false })),
       line: node.position?.start.line ?? 0,
     });
   });
@@ -233,7 +235,7 @@ function readTitle(
 }
 
 function headingText(node: HeadingNode): string {
-  return toString(node).replace(/\s+/g, " ").trim();
+  return toString(node, { includeImageAlt: false }).replace(/\s+/g, " ").trim();
 }
 
 function collectReferenceUses(tree: Root): Map<string, Set<LinkUse>> {
@@ -253,36 +255,28 @@ function toOccurrence(
   node: Link | Image | Definition,
   range: SourceRange | undefined,
   referenceUses: Map<string, Set<LinkUse>>,
+  source: string,
 ): LinkOccurrence {
   const line = node.position?.start.line ?? 0;
   const column = node.position?.start.column ?? 0;
+  const at = { line, column, ...(range ? { range } : {}) };
 
   if (node.type === "definition") {
+    // An unused definition renders nothing, so it has no uses.
     const uses = [...(referenceUses.get(node.identifier) ?? [])].sort();
-    // An unused definition still ships in the page source; check it as a link.
-    return {
-      kind: "definition",
-      url: node.url,
-      uses: uses.length > 0 ? uses : ["link"],
-      line,
-      column,
-      ...(range ? { range } : {}),
-    };
+    return { kind: "definition", url: node.url, uses, ...at };
   }
 
-  const use: LinkUse = node.type === "image" ? "image" : "link";
-  // Links without a destination range come from `<https://…>` or GFM
-  // literals such as `www.example.com`.
-  const kind = range || node.type === "image" || isEmptyResource(node)
-    ? node.type
-    : "autolink";
+  const uses: LinkUse[] = [node.type === "image" ? "image" : "link"];
+  // `[text]()` and `[text](<>)` have no destination text either.
+  if (range || node.type === "image" || node.url === "") {
+    return { kind: node.type, url: node.url, uses, ...at };
+  }
 
-  return { kind, url: node.url, uses: [use], line, column, ...(range ? { range } : {}) };
-}
-
-/** `[text]()` and `[text](<>)` have no destination text but are not autolinks. */
-function isEmptyResource(node: Link): boolean {
-  return node.url === "";
+  // Without a destination, the link is `<https://…>` or a GFM literal.
+  const start = node.position?.start.offset ?? 0;
+  const kind = source[start] === "<" ? "autolink" : "literal";
+  return { kind, url: node.url, uses, ...at };
 }
 
 function checkHtml(

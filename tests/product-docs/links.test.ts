@@ -125,6 +125,41 @@ describe("resolvePageLinks", () => {
     });
   });
 
+  it.each([
+    ["#", { kind: "fragment", fragment: "" }],
+    ["#top", { kind: "fragment", fragment: "top" }],
+    ["text-math.md#", { kind: "page", fragment: "" }],
+    ["text-math.md#Top", { kind: "page", fragment: "Top" }],
+    ["../../README.md#top", { kind: "repository" }],
+  ])("accepts %s as the top of the document", async (url, target) => {
+    expect((await resolve(url)).target).toMatchObject(target);
+  });
+
+  it("explains http literals that GitHub turns into links", async () => {
+    const result = await resolvePageLinks(
+      INDEX,
+      [{ ...occurrence("http://www.knotum.io"), kind: "literal", range: undefined }],
+      context,
+    );
+
+    expect(result.diagnostics[0]?.message).toBe(
+      '"www.knotum.io" becomes an http link automatically. Write https://www.knotum.io instead.',
+    );
+  });
+
+  it("skips definitions that nothing references", async () => {
+    const result = await resolvePageLinks(
+      INDEX,
+      [{ ...occurrence("assets/plot.png"), kind: "definition", uses: [] }],
+      context,
+    );
+
+    expect(result.links).toEqual([]);
+    expect(result.diagnostics.map((d) => `${d.severity}:${d.code}`)).toEqual([
+      "warning:link/unused-definition",
+    ]);
+  });
+
   it("decodes percent-encoded fragments before checking them", async () => {
     expect((await resolve("text-math.md#formul%61s")).target).toMatchObject({
       fragment: "formulas",
@@ -176,6 +211,8 @@ describe("resolvePageLinks", () => {
     ["data:text/html,hi", "link/unsupported-scheme"],
     ["file:///etc/passwd", "link/unsupported-scheme"],
     ["https://exa mple.com", "link/invalid-url"],
+    ["https:text-math.md", "link/invalid-url"],
+    ["https:/example.com", "link/invalid-url"],
     ["guides/", "link/directory"],
     ["guides", "link/directory"],
     ["../dev", "link/directory"],
@@ -186,7 +223,6 @@ describe("resolvePageLinks", () => {
     ["guides\\index.md", "link/invalid-url"],
     ["#nowhere", "link/unresolved-anchor"],
     ["text-math.md#missing", "link/unresolved-anchor"],
-    ["text-math.md#", "link/unresolved-anchor"],
     ["../../README.md#install", "link/unresolved-anchor"],
     ["../../schema/config.v1.json#definitions", "link/unverifiable-anchor"],
     ["../link.md#top", "link/unverifiable-anchor"],

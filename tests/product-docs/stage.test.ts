@@ -9,11 +9,13 @@ import { validateRelease, type ValidatedRelease } from "@/lib/product-docs/impor
 import {
   buildStagedRelease,
   normalizeOrigin,
+  stagedDirectoryName,
   writeStagedRelease,
   type ReleaseManifest,
 } from "@/lib/product-docs/stage";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const PREVIEW = `${COMMIT}.working-tree`;
 const ORIGIN = "https://docs.knotum.io";
 const fixture = fileURLToPath(new URL("./fixtures/gadgets", import.meta.url));
 
@@ -185,7 +187,7 @@ describe("writeStagedRelease", () => {
     const first = await writeStagedRelease(staged, root);
     const second = await writeStagedRelease(staged, root);
 
-    const directory = join(root, "gadgets", COMMIT);
+    const directory = join(root, "gadgets", PREVIEW);
     expect(first).toEqual({ directory, status: "created" });
     expect(second).toEqual({ directory, status: "unchanged" });
     expect(await readFile(join(directory, "release.json"))).toEqual(
@@ -194,7 +196,7 @@ describe("writeStagedRelease", () => {
     expect(await readFile(join(directory, "assets", "diagram.png"))).toEqual(
       Buffer.from(staged.files.get("assets/diagram.png")!),
     );
-    expect(await readdir(join(root, "gadgets"))).toEqual([COMMIT]);
+    expect(await readdir(join(root, "gadgets"))).toEqual([PREVIEW]);
   });
 
   it("replaces a release of the same commit that was staged differently", async () => {
@@ -211,7 +213,22 @@ describe("writeStagedRelease", () => {
       await readFile(join(result.directory, "release.json"), "utf8"),
     ) as ReleaseManifest;
     expect(manifest.origin).toBe("http://localhost:3000");
-    expect(await readdir(join(root, "gadgets"))).toEqual([COMMIT]);
+    expect(await readdir(join(root, "gadgets"))).toEqual([PREVIEW]);
+  });
+
+  it("keeps previews apart from releases staged from Git", async () => {
+    const validated = await release();
+    const fromGit = buildStagedRelease({ ...validated, snapshot: "git" }, { origin: ORIGIN });
+    const preview = buildStagedRelease(validated, { origin: ORIGIN });
+
+    expect(stagedDirectoryName(fromGit)).toBe(COMMIT);
+    expect(stagedDirectoryName(preview)).toBe(PREVIEW);
+
+    await writeStagedRelease(fromGit, root);
+    const result = await writeStagedRelease(preview, root);
+
+    expect(result.status).toBe("created");
+    expect((await readdir(join(root, "gadgets"))).sort()).toEqual([COMMIT, PREVIEW]);
   });
 
   it("refuses bundle paths outside the release directory", async () => {

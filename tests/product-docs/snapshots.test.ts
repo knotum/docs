@@ -168,6 +168,28 @@ describe("DirectorySnapshot", () => {
     expect(files.get("docs/public/new.md")?.kind).toBe("file");
   });
 
+  it("does not follow symbolic links in parent directories", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "product-docs-outside-"));
+    try {
+      await writeFile(join(outside, "secret.md"), "# Secret\n");
+      await symlink(outside, join(repo, "docs", "linked"));
+
+      const listed = await DirectorySnapshot.open(repo, {
+        commit: COMMIT,
+        paths: ["docs/linked/secret.md"],
+      });
+      const walked = await DirectorySnapshot.open(repo, { commit: COMMIT });
+
+      expect((await listed.listFiles()).get("docs/linked/secret.md")?.kind).toBe("symlink");
+      await expect(listed.readFile("docs/linked/secret.md")).rejects.toThrow(/No regular file/);
+      expect((await walked.listFiles()).get("docs/linked")?.kind).toBe("symlink");
+      expect((await walked.listFiles()).get("docs/linked/secret.md")).toBeUndefined();
+    } finally {
+      await rm(join(repo, "docs", "linked"), { force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("never reads files outside its listing", async () => {
     const snapshot = await DirectorySnapshot.open(repo, { commit: COMMIT, paths: ["README.md"] });
 

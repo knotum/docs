@@ -198,6 +198,22 @@ describe("validateRelease", () => {
     expect(codes(result)).toEqual(["page/title-not-first"]);
   });
 
+  it("does not publish an asset that only an unused definition names", async () => {
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    const result = await validateRelease(
+      memory({
+        ...minimal,
+        "docs/public/assets/logo.png": png,
+        "docs/public/index.md": "# Start\n\n[logo]: assets/logo.png\n",
+      }),
+      { repository: "knotum/gadgets" },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.release.assets).toEqual([]);
+    expect(codes(result)).toEqual(["link/unused-definition"]);
+  });
+
   it("validates fragments into repository Markdown files", async () => {
     const result = await validateRelease(
       memory({

@@ -1,4 +1,4 @@
-import { error, type Diagnostic } from "./diagnostics.ts";
+import { error, warning, type Diagnostic } from "./diagnostics.ts";
 import type { LinkOccurrence } from "./markdown.ts";
 import { ASSETS_DIRECTORY, PAGE_EXTENSION } from "./policy.ts";
 import type { FileIndex } from "./snapshot.ts";
@@ -70,6 +70,18 @@ export async function resolvePageLinks(
   const diagnostics: Diagnostic[] = [];
 
   for (const occurrence of occurrences) {
+    if (occurrence.uses.length === 0) {
+      // Renders nothing, so it is neither checked, rewritten nor published.
+      diagnostics.push(
+        warning(
+          "link/unused-definition",
+          `The link definition for "${occurrence.url}" is never referenced, so it is not checked or published.`,
+          { file: sourcePath, line: occurrence.line, column: occurrence.column },
+        ),
+      );
+      continue;
+    }
+
     const result = await resolveLink(sourcePath, occurrence, context);
 
     if ("problem" in result) {
@@ -114,7 +126,7 @@ async function resolveLink(
     if (isImage) {
       return fail("link/image-not-asset", imageMessage(written));
     }
-    if (!current?.anchors.has(fragment)) {
+    if (!current || !hasAnchor(current.anchors, fragment)) {
       return fail(
         "link/unresolved-anchor",
         `${written} does not match a heading on this page.${suggest(fragment, current?.anchors)}`,
@@ -124,7 +136,9 @@ async function resolveLink(
   }
 
   const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
-  if (scheme !== undefined) return resolveAbsolute(url, scheme, isImage);
+  if (scheme !== undefined) {
+    return resolveAbsolute(url, scheme, isImage, occurrence.kind === "literal");
+  }
 
   if (url.startsWith("//")) {
     return fail(
@@ -200,7 +214,7 @@ async function resolveLink(
   if (page) {
     if (isImage) return fail("link/image-not-asset", imageMessage(written));
 
-    if (fragment !== undefined && !page.anchors.has(fragment)) {
+    if (fragment !== undefined && !hasAnchor(page.anchors, fragment)) {
       return fail(
         "link/unresolved-anchor",
         `${written} does not match a heading in ${target.path}.${suggest(fragment, page.anchors)}`,
@@ -252,11 +266,18 @@ function resolveAbsolute(
   url: string,
   scheme: string,
   isImage: boolean,
+  literal: boolean,
 ): Resolution {
   const written = `"${url}"`;
 
   if (scheme === "http") {
-    return fail("link/insecure-url", `${written} uses http. Link to the https:// URL instead.`);
+    const text = url.replace(/^http:\/\//i, "");
+    return fail(
+      "link/insecure-url",
+      literal
+        ? `"${text}" becomes an http link automatically. Write https://${text} instead.`
+        : `${written} uses http. Link to the https:// URL instead.`,
+    );
   }
 
   if (scheme !== "https" && scheme !== "mailto") {
@@ -273,8 +294,9 @@ function resolveAbsolute(
     );
   }
 
-  if (!URL.canParse(url)) {
-    return fail("link/invalid-url", `${written} is not a valid URL.`);
+  // Browsers resolve `https:page.md` relative to the current page.
+  if (!URL.canParse(url) || (scheme === "https" && !/^https:\/\/[^/]/i.test(url))) {
+    return fail("link/invalid-url", `${written} is not a valid absolute URL.`);
   }
 
   return { target: { kind: "external", url } };
@@ -305,7 +327,7 @@ async function checkRepositoryFragment(
     };
   }
 
-  return anchors.has(fragment)
+  return hasAnchor(anchors, fragment)
     ? undefined
     : {
         code: "link/unresolved-anchor",
@@ -400,6 +422,16 @@ export function encodeUrlPart(value: string): string {
           );
   }
   return encoded;
+}
+
+/**
+ * True when the fragment names a heading, or the top of the document:
+ * browsers scroll to the top for an empty fragment and for `#top`.
+ */
+function hasAnchor(anchors: ReadonlySet<string>, fragment: string): boolean {
+  return (
+    anchors.has(fragment) || fragment === "" || fragment.toLowerCase() === "top"
+  );
 }
 
 function imageMessage(written: string): string {

@@ -92,7 +92,7 @@ describe("product-docs CLI", () => {
     const first = await cli("stage", ...plain("gadgets", "--out", out));
     const second = await cli("stage", ...plain("gadgets", "--out", out));
 
-    const directory = join(out, "gadgets", COMMIT);
+    const directory = join(out, "gadgets", `${COMMIT}.working-tree`);
     expect(first.code).toBe(0);
     expect(first.stdout).toContain(`Staged (created): ${directory}`);
     expect(second.stdout).toContain(`Staged (unchanged): ${directory}`);
@@ -105,21 +105,25 @@ describe("product-docs CLI", () => {
   it("stages nothing for an invalid release and leaves earlier releases alone", async () => {
     const out = join(scratch, "staging");
     await cli("stage", ...plain("gadgets", "--out", out));
-    const before = await readFile(join(out, "gadgets", COMMIT, "release.json"));
+    const release = join(out, "gadgets", `${COMMIT}.working-tree`, "release.json");
+    const before = await readFile(release);
 
     const result = await cli("stage", ...plain("broken", "--out", out));
 
     expect(result.code).toBe(1);
     expect(result.stdout).toContain("Nothing was staged.");
     expect(await readdir(out)).toEqual(["gadgets"]);
-    expect(await readFile(join(out, "gadgets", COMMIT, "release.json"))).toEqual(before);
+    expect(await readFile(release)).toEqual(before);
   });
 
   it("uses the given origin for exported links", async () => {
     const out = join(scratch, "staging");
     await cli("stage", ...plain("gadgets", "--out", out, "--origin", "http://localhost:3000"));
 
-    const exported = await readFile(join(out, "gadgets", COMMIT, "pages", "export", "wiring.md"), "utf8");
+    const exported = await readFile(
+      join(out, "gadgets", `${COMMIT}.working-tree`, "pages", "export", "wiring.md"),
+      "utf8",
+    );
     expect(exported).toContain("(http://localhost:3000/gadgets/reference)");
   });
 

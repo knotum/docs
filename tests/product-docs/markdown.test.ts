@@ -107,6 +107,19 @@ describe("analyzePage headings", () => {
     ]);
   });
 
+  it("derives ids from the raw text like GitHub and Fumadocs", () => {
+    const analysis = analyze(
+      "# Setup ![icon](assets/a.png)\n\n## A  B\n\nFoo\nBar\n---\n",
+    );
+
+    expect(analysis.headings.map((h) => [h.text, h.id])).toEqual([
+      ["Setup", "setup-"],
+      ["A B", "a--b"],
+      ["Foo Bar", "foobar"],
+    ]);
+    expect(analysis.title).toBe("Setup");
+  });
+
   it("exposes anchor ids for repository Markdown files", () => {
     expect(headingIds("# Readme\n\n## Quickstart\n\n## Quickstart\n")).toEqual(
       new Set(["readme", "quickstart", "quickstart-1"]),
@@ -172,17 +185,17 @@ describe("analyzePage links", () => {
     expect(analysis.links.map((l) => [l.kind, l.url, l.uses])).toEqual([
       ["definition", "authoring.md", ["link"]],
       ["definition", "assets/logo.png", ["image", "link"]],
-      ["definition", "spare.md", ["link"]],
+      ["definition", "spare.md", []],
     ]);
     expect(destinations(analysis)).toEqual(["authoring.md", "assets/logo.png", "spare.md"]);
   });
 
-  it("marks autolinks, which have no destination to rewrite", () => {
+  it("marks autolinks and literals, which have no destination to rewrite", () => {
     const analysis = analyze("# T\n\n<https://example.com/a> and www.example.org\n");
 
     expect(analysis.links.map((l) => [l.kind, l.url, l.range])).toEqual([
       ["autolink", "https://example.com/a", undefined],
-      ["autolink", "http://www.example.org", undefined],
+      ["literal", "http://www.example.org", undefined],
     ]);
   });
 
