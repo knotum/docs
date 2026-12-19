@@ -5,6 +5,9 @@
 .source
 next-env.d.ts
 
+# staged product documentation (never commit imported content)
+/.product-docs/
+
 # test & build
 /coverage
 /.next/

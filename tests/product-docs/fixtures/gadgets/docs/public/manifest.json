@@ -1,0 +1,13 @@
+{
+  "title": "Gadgets",
+  "description": "Assemble example gadgets from YAML.",
+  "pages": [
+    { "page": "index.md", "title": "Getting started" },
+    { "group": "Guides", "pages": ["assembly.md", "wiring.md"] },
+    {
+      "folder": "reference",
+      "title": "Reference",
+      "pages": ["index.md", "commands.md"]
+    }
+  ]
+}
