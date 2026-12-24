@@ -53,7 +53,11 @@ export class GitError extends Error {
   }
 }
 
-async function git(
+/**
+ * Runs Git in `directory` and returns what it printed. Rejects with a
+ * `GitError` that carries Git's own message.
+ */
+export async function git(
   directory: string,
   args: readonly string[],
 ): Promise<Buffer> {
@@ -62,7 +66,12 @@ async function git(
     const { stdout } = await run(
       "git",
       ["--no-replace-objects", "-C", directory, ...args],
-      { encoding: "buffer", maxBuffer: MAX_OUTPUT, env: gitEnvironment() },
+      {
+        encoding: "buffer",
+        maxBuffer: MAX_OUTPUT,
+        // Fail instead of asking for credentials when a repository is private.
+        env: { ...gitEnvironment(), GIT_TERMINAL_PROMPT: "0" },
+      },
     );
     return stdout;
   } catch (cause) {

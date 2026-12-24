@@ -8,7 +8,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "next build",
+    "build": "node src/lib/product-docs/cli.ts import && next build",
     "dev": "next dev",
     "start": "next start",
     "types:check": "next typegen && tsc --noEmit",

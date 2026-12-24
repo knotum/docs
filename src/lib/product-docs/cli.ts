@@ -1,19 +1,33 @@
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatDiagnostic, singleLine, type Diagnostic } from "./diagnostics.ts";
 import { GitSnapshot, githubRepositoryOf, workTreeProblem } from "./git-snapshot.ts";
+import { importProducts, type ImportResult } from "./import.ts";
 import { validateRelease, type ValidationResult } from "./importer.ts";
 import { productSlugFromRepository } from "./navigation.ts";
 import type { RepositorySnapshot } from "./snapshot.ts";
 
-const USAGE = `Usage: pnpm product-docs validate <repository> [options]
+const USAGE = `Usage: pnpm product-docs <command> [options]
 
-Validates the product documentation of a local Git repository at one commit.
-It reads committed files only and writes nothing.
+Commands:
+  import                 Fetch every product pinned in product-docs.json and
+                         validate its documentation. The build runs this first.
+  validate <repository>  Validate the documentation of a local Git repository
+                         at one commit. It reads committed files only.
 
-Options:
+Options for import:
+  --source <owner/name>=<path>  Fetch this product from a local clone instead
+                                of github.com, for commits that were never
+                                pushed. Repeatable. The environment variable
+                                PRODUCT_DOCS_SOURCES takes the same pairs,
+                                separated by commas.
+
+Options for validate:
   --commit <rev>             Commit to validate (default: HEAD).
   --repository <owner/name>  GitHub repository (default: the origin remote).
+
+Options for both:
   --json                     Print a machine-readable report.
   -h, --help                 Show this help.
 
@@ -25,6 +39,10 @@ export interface CliIo {
   readonly stderr: (text: string) => void;
   /** Directory that relative paths are resolved against. */
   readonly cwd: string;
+  /** Root of the documentation site, which holds the pin file. */
+  readonly root: string;
+  /** Value of PRODUCT_DOCS_SOURCES, if set. */
+  readonly sources?: string;
 }
 
 class UsageError extends Error {}
@@ -44,6 +62,21 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   }
 
   try {
+    if (args.command === "import") {
+      const sources = readSources(
+        [...(io.sources ? io.sources.split(",") : []), ...args.sources],
+        io.cwd,
+      );
+      const result = await importProducts({ root: io.root, sources });
+
+      io.stdout(
+        args.json
+          ? `${JSON.stringify(importJsonReport(result), null, 2)}\n`
+          : importTextReport(result),
+      );
+      return result.ok ? 0 : 1;
+    }
+
     const directory = resolve(io.cwd, args.repositoryPath);
     const problem = await workTreeProblem(directory);
     if (problem !== undefined) {
@@ -87,6 +120,7 @@ function parseCli(argv: readonly string[]) {
     options: {
       commit: { type: "string" },
       repository: { type: "string" },
+      source: { type: "string", multiple: true, default: [] },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -97,6 +131,22 @@ function parseCli(argv: readonly string[]) {
   }
 
   const [command, repositoryPath, ...rest] = positionals;
+
+  if (command === "import") {
+    if (repositoryPath !== undefined) {
+      throw new UsageError(`Unexpected arguments: ${[repositoryPath, ...rest].join(" ")}`);
+    }
+    if (values.commit !== undefined || values.repository !== undefined) {
+      throw new UsageError("--commit and --repository belong to the validate command.");
+    }
+    return {
+      help: false,
+      command: "import",
+      sources: values.source,
+      json: values.json,
+    } as const;
+  }
+
   if (command !== "validate") {
     throw new UsageError(
       command ? `Unknown command "${command}".` : "Missing command.",
@@ -106,14 +156,95 @@ function parseCli(argv: readonly string[]) {
   if (rest.length > 0) {
     throw new UsageError(`Unexpected arguments: ${rest.join(" ")}`);
   }
+  if (values.source.length > 0) {
+    throw new UsageError("--source belongs to the import command.");
+  }
 
   return {
     help: false,
+    command: "validate",
     repositoryPath,
     commit: values.commit,
     repository: values.repository,
     json: values.json,
   } as const;
+}
+
+/** Reads `owner/name=path` pairs. Relative paths start at `cwd`. */
+function readSources(pairs: readonly string[], cwd: string): Map<string, string> {
+  const sources = new Map<string, string>();
+
+  for (const pair of pairs.map((text) => text.trim()).filter(Boolean)) {
+    const separator = pair.indexOf("=");
+    const repository = pair.slice(0, separator);
+    const location = pair.slice(separator + 1);
+    if (separator < 1 || !location) {
+      throw new UsageError(
+        `${JSON.stringify(pair)} is not a source. Write <owner/name>=<path>.`,
+      );
+    }
+    sources.set(repository, location.includes("://") ? location : resolve(cwd, location));
+  }
+
+  return sources;
+}
+
+/** Formats the findings of an import by product, with a summary. */
+export function importTextReport(result: ImportResult): string {
+  const lines: string[] = [];
+  let errors = 0;
+  let warnings = 0;
+
+  for (const { pin, diagnostics } of result.findings) {
+    if (pin) lines.push(`${pin.repository} at ${pin.commit.slice(0, 12)}:`);
+    for (const diagnostic of diagnostics) {
+      lines.push(`${pin ? "  " : ""}${formatDiagnostic(diagnostic)}`);
+      if (diagnostic.severity === "error") errors += 1;
+      else warnings += 1;
+    }
+    lines.push("");
+  }
+
+  if (!result.ok) {
+    lines.push(
+      `Import failed: ${plural(errors, "error")}, ${plural(warnings, "warning")}. Nothing is published.`,
+    );
+    return `${lines.join("\n")}\n`;
+  }
+
+  for (const { pin, release } of result.products) {
+    const version = pin.version ? ` (version ${pin.version})` : "";
+    lines.push(
+      `Imported ${pin.repository} at ${pin.commit.slice(0, 12)}${version}: ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under /${release.product}.`,
+    );
+  }
+  if (result.products.length === 0) lines.push("No products are pinned.");
+
+  return `${lines.join("\n")}\n`;
+}
+
+function importJsonReport(result: ImportResult) {
+  return {
+    ok: result.ok,
+    products: result.ok
+      ? result.products.map(({ pin, release }) => ({
+          repository: pin.repository,
+          commit: pin.commit,
+          ...(pin.version ? { version: pin.version } : {}),
+          product: release.product,
+          pages: release.pages.map(({ url, title, sourcePath }) => ({ url, title, sourcePath })),
+          assets: release.assets.map(({ url, sourcePath, mediaType }) => ({
+            url,
+            sourcePath,
+            mediaType,
+          })),
+        }))
+      : [],
+    findings: result.findings.map(({ pin, diagnostics }) => ({
+      ...(pin ? { repository: pin.repository, commit: pin.commit } : {}),
+      diagnostics,
+    })),
+  };
 }
 
 /** Formats findings and a summary line for people. */
@@ -194,5 +325,7 @@ if (import.meta.main) {
     stderr: (text) => process.stderr.write(text),
     // pnpm runs scripts in the package directory and records the caller's.
     cwd: process.env.INIT_CWD ?? process.cwd(),
+    root: fileURLToPath(new URL("../../../", import.meta.url)),
+    sources: process.env.PRODUCT_DOCS_SOURCES,
   });
 }
