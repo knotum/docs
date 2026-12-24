@@ -66,8 +66,9 @@ version once the product has published a release:
 ```
 
 `pnpm build` first fetches each pinned commit from GitHub and validates its
-documentation. A commit that cannot be fetched or any finding fails the
-build. Run that step alone with:
+documentation. A commit that cannot be fetched or any error in the
+documentation fails the build. Warnings are printed and do not fail it. Run
+that step alone with:
 
 ```sh
 pnpm product-docs import
@@ -76,7 +77,9 @@ pnpm product-docs import
 To publish other documentation, change the commit in a pull request. To
 return to an earlier state, revert that change.
 
-Fetched repositories are cached in `.cache/product-docs/`, which Git ignores.
+Fetched commits are cached in `.cache/product-docs/`, which Git ignores, and
+a commit in the cache is not fetched again. The cache only saves time, so
+delete it whenever you like.
 
 ### Build with a local commit
 
@@ -87,7 +90,9 @@ in `product-docs.json` and name the clone as the source:
 PRODUCT_DOCS_SOURCES=knotum/sheetsmith=../sheetsmith pnpm build
 ```
 
-Do not commit that pin: CI and the deployment fetch from GitHub.
+Do not commit that pin: CI and the deployment fetch from GitHub. Commits
+from a local source are cached apart from those from GitHub, so a build
+without the source fails for a commit that GitHub does not have.
 
 ## Check a product's documentation
 

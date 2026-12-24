@@ -45,18 +45,19 @@ export type ImportResult =
  * Writes nothing outside the fetch cache.
  */
 export async function importProducts(options: ImportOptions): Promise<ImportResult> {
-  const text = await readFile(join(options.root, PINS_PATH), "utf8").catch(() => undefined);
-  if (text === undefined) {
-    return {
-      ok: false,
-      findings: [
-        {
-          diagnostics: [
-            error("pins/missing", `${PINS_PATH} does not exist.`, { file: PINS_PATH }),
-          ],
-        },
-      ],
-    };
+  let text: string;
+  try {
+    text = await readFile(join(options.root, PINS_PATH), "utf8");
+  } catch (cause) {
+    const missing = (cause as NodeJS.ErrnoException).code === "ENOENT";
+    const finding = missing
+      ? error("pins/missing", `${PINS_PATH} does not exist.`, { file: PINS_PATH })
+      : error(
+          "pins/unreadable",
+          `${PINS_PATH} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+          { file: PINS_PATH },
+        );
+    return { ok: false, findings: [{ diagnostics: [finding] }] };
   }
 
   const parsed = parsePins(text);

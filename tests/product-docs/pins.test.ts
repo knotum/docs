@@ -93,6 +93,14 @@ describe("parsePins", () => {
     expect(codes(result)[0]).toMatch(/^pins\/invalid-(json|type)$/);
   });
 
+  it("names the position of a syntax error", () => {
+    const result = parsePins('{\n  "products": [\n    {"repository": "knotum/gadgets",}\n  ]\n}\n');
+
+    expect(result.ok ? [] : result.diagnostics).toEqual([
+      expect.objectContaining({ code: "pins/invalid-json", line: 3, column: 37 }),
+    ]);
+  });
+
   it("reports every problem with the file name", () => {
     const result = pins([{ repository: "knotum", commit: "main", version: "v1" }]);
 
@@ -120,6 +128,19 @@ describe("versions", () => {
   ])("orders %s before %s", (older, newer) => {
     expect(compareVersions(older, newer)).toBeLessThan(0);
     expect(compareVersions(newer, older)).toBeGreaterThan(0);
+  });
+
+  it.each(["1.0.0-01", "1.0.0-rc.01", "1.0.0+build", "1.0.0-a..b", "1.0.0-", "01.0.0", "v1.0.0"])(
+    "rejects %s",
+    (version) => {
+      expect(isVersion(version)).toBe(false);
+    },
+  );
+
+  it("orders numbers that are too long for exact arithmetic", () => {
+    expect(compareVersions("1.0.0-9007199254740992", "1.0.0-9007199254740993")).toBeLessThan(0);
+    expect(compareVersions(`${"9".repeat(400)}.0.0`, `1${"0".repeat(400)}.0.0`)).toBeLessThan(0);
+    expect(compareVersions(`1${"0".repeat(400)}.0.0`, `1${"0".repeat(400)}.0.0`)).toBe(0);
   });
 
   it("treats equal versions as equal and rejects other text", () => {

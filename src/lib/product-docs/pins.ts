@@ -5,8 +5,17 @@ import { productSlugFromRepository } from "./navigation.ts";
 export const PINS_PATH = "product-docs.json";
 
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const VERSION =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+// Semantic Versioning 2.0.0 without build metadata, which a tag does not carry.
+const IDENTIFIER = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+const VERSION = new RegExp(
+  `^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(${IDENTIFIER}(?:\\.${IDENTIFIER})*))?$`,
+);
+
+/** Orders two numbers written without leading zeros, however long they are. */
+function compareNumbers(a: string, b: string): number {
+  if (a.length !== b.length) return a.length - b.length;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
 
 /** One product and the commit whose documentation the site publishes. */
 export interface ProductPin {
@@ -40,7 +49,7 @@ export function compareVersions(a: string, b: string): number {
   if (!left || !right) throw new Error("Not a semantic version.");
 
   for (const index of [1, 2, 3]) {
-    const difference = Number(left[index]) - Number(right[index]);
+    const difference = compareNumbers(left[index]!, right[index]!);
     if (difference !== 0) return difference;
   }
 
@@ -58,7 +67,7 @@ export function compareVersions(a: string, b: string): number {
     if (x === y) continue;
 
     const [xNumeric, yNumeric] = [/^\d+$/.test(x), /^\d+$/.test(y)];
-    if (xNumeric && yNumeric) return Number(x) - Number(y);
+    if (xNumeric && yNumeric) return compareNumbers(x, y);
     if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
     return x < y ? -1 : 1;
   }
@@ -76,7 +85,17 @@ export function parsePins(text: string, file = PINS_PATH): PinsResult {
     data = JSON.parse(text);
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    report("pins/invalid-json", `The pin file is not valid JSON: ${quote(reason, 200).slice(1, -1)}`);
+    // Node names the position in some syntax errors only.
+    const position = /\(line (\d+) column (\d+)\)/.exec(reason);
+    diagnostics.push(
+      error(
+        "pins/invalid-json",
+        `The pin file is not valid JSON: ${quote(reason, 200).slice(1, -1)}`,
+        position
+          ? { file, line: Number(position[1]), column: Number(position[2]) }
+          : { file },
+      ),
+    );
     return { ok: false, diagnostics };
   }
 

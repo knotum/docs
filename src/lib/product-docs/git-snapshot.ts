@@ -53,6 +53,17 @@ export class GitError extends Error {
   }
 }
 
+export interface GitOptions {
+  /**
+   * Treat `directory` as the Git directory itself, as for a bare cache
+   * repository. Git then never searches the parent directories, where it
+   * could find and change another repository.
+   */
+  readonly gitDirectory?: boolean;
+  /** Stop the command after this many seconds. */
+  readonly timeoutSeconds?: number;
+}
+
 /**
  * Runs Git in `directory` and returns what it printed. Rejects with a
  * `GitError` that carries Git's own message.
@@ -60,24 +71,37 @@ export class GitError extends Error {
 export async function git(
   directory: string,
   args: readonly string[],
+  options: GitOptions = {},
 ): Promise<Buffer> {
+  const location = options.gitDirectory
+    ? [`--git-dir=${directory}`]
+    : ["-C", directory];
+
   try {
     // Replace refs would swap in other content for an object.
     const { stdout } = await run(
       "git",
-      ["--no-replace-objects", "-C", directory, ...args],
+      ["--no-replace-objects", ...location, ...args],
       {
         encoding: "buffer",
         maxBuffer: MAX_OUTPUT,
-        // Fail instead of asking for credentials when a repository is private.
-        env: { ...gitEnvironment(), GIT_TERMINAL_PROMPT: "0" },
+        timeout: (options.timeoutSeconds ?? 0) * 1000,
+        // Fail instead of asking for credentials when a repository is
+        // private: neither on the terminal nor through a helper program.
+        env: { ...gitEnvironment(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" },
       },
     );
     return stdout;
   } catch (cause) {
-    const failure = cause as NodeJS.ErrnoException & { stderr?: Buffer };
+    const failure = cause as NodeJS.ErrnoException & {
+      stderr?: Buffer;
+      killed?: boolean;
+    };
     if (failure.code === "ENOENT") {
       throw new GitError("Git is not installed or not on the PATH.", true);
+    }
+    if (failure.killed && options.timeoutSeconds) {
+      throw new GitError(`Git timed out after ${options.timeoutSeconds} seconds.`, false);
     }
     const printed = failure.stderr?.toString("utf8").trim();
     throw new GitError(printed || failure.message, false);
@@ -92,16 +116,26 @@ export class GitSnapshot implements RepositorySnapshot {
   readonly commit: string;
   readonly source = "git" as const;
   readonly #directory: string;
+  readonly #options: GitOptions;
   #index: Promise<{ index: FileIndex; objects: Map<string, string> }> | undefined;
 
-  private constructor(directory: string, commit: string) {
+  private constructor(directory: string, commit: string, options: GitOptions) {
     this.#directory = directory;
+    this.#options = options;
     this.commit = commit;
   }
 
   /** Resolves `revision` to a full commit SHA in the repository at `directory`. */
-  static async open(directory: string, revision: string): Promise<GitSnapshot> {
-    return new GitSnapshot(directory, await resolveCommit(directory, revision));
+  static async open(
+    directory: string,
+    revision: string,
+    options: GitOptions = {},
+  ): Promise<GitSnapshot> {
+    return new GitSnapshot(
+      directory,
+      await resolveCommit(directory, revision, options),
+      options,
+    );
   }
 
   listFiles(): Promise<FileIndex> {
@@ -116,18 +150,17 @@ export class GitSnapshot implements RepositorySnapshot {
       throw new Error(`No regular file at ${path} in commit ${this.commit}`);
     }
 
-    return new Uint8Array(await git(this.#directory, ["cat-file", "blob", object]));
+    return new Uint8Array(
+      await git(this.#directory, ["cat-file", "blob", object], this.#options),
+    );
   }
 
   #load() {
-    this.#index ??= git(this.#directory, [
-      "ls-tree",
-      "-r",
-      "-l",
-      "-z",
-      "--full-tree",
-      this.commit,
-    ]).then(parseTree);
+    this.#index ??= git(
+      this.#directory,
+      ["ls-tree", "-r", "-l", "-z", "--full-tree", this.commit],
+      this.#options,
+    ).then(parseTree);
     return this.#index;
   }
 }
@@ -136,14 +169,13 @@ export class GitSnapshot implements RepositorySnapshot {
 export async function resolveCommit(
   directory: string,
   revision: string,
+  options: GitOptions = {},
 ): Promise<string> {
-  const output = await git(directory, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${revision}^{commit}`,
-  ]).catch((cause: GitError) => {
+  const output = await git(
+    directory,
+    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`],
+    options,
+  ).catch((cause: GitError) => {
     if (cause.missing) throw cause;
     // Git prints nothing for an unknown revision and a reason otherwise.
     const reason = cause.message.startsWith("Command failed") ? "" : `: ${cause.message}`;

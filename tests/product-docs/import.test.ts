@@ -1,7 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile, execFileSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { importTextReport, main } from "@/lib/product-docs/cli";
 import { fetchPinnedCommit, FetchError } from "@/lib/product-docs/fetch";
 import { importProducts } from "@/lib/product-docs/import";
@@ -22,6 +26,10 @@ async function site(products: unknown[]): Promise<string> {
 beforeAll(async () => {
   gadgets = await fixtureRepository("gadgets");
   broken = await fixtureRepository("broken");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 afterAll(async () => {
@@ -73,6 +81,114 @@ describe("fetchPinnedCommit", () => {
         { cacheDirectory: await site([]), source: gadgets.directory },
       ),
     ).rejects.toBeInstanceOf(FetchError);
+  });
+
+  const pinned = () => ({ repository: "knotum/gadgets", product: "gadgets", commit: gadgets.head });
+  const exists = (path: string) => access(path).then(() => true, () => false);
+
+  it("keeps commits from a source apart from commits from GitHub", async () => {
+    const cacheDirectory = await site([]);
+    await fetchPinnedCommit(pinned(), { cacheDirectory, source: gadgets.directory });
+
+    // A later build without the source must fetch from GitHub again.
+    expect(await exists(join(cacheDirectory, "source/knotum/gadgets.git/HEAD"))).toBe(true);
+    expect(await exists(join(cacheDirectory, "github"))).toBe(false);
+  });
+
+  it("fetches again when an interrupted fetch left the commit without its files", async () => {
+    const cacheDirectory = await site([]);
+    const cache = join(cacheDirectory, "source/knotum/gadgets.git");
+    await mkdir(cache, { recursive: true });
+    git(cache, "init", "--bare", "--quiet");
+    // Git unpacks a small fetch object by object, the commit first.
+    const commit = execFileSync("git", ["-C", gadgets.directory, "cat-file", "commit", gadgets.head]);
+    execFileSync("git", ["-C", cache, "hash-object", "-t", "commit", "-w", "--stdin"], { input: commit });
+    expect(git(cache, "cat-file", "-t", gadgets.head)).toBe("commit");
+
+    const snapshot = await fetchPinnedCommit(pinned(), { cacheDirectory, source: gadgets.directory });
+
+    expect((await snapshot.listFiles()).get("docs/public/manifest.json")?.kind).toBe("file");
+  });
+
+  it.each([
+    ["only a HEAD file", "ref: refs/heads/main\n"],
+    ["an empty HEAD file", ""],
+  ])("replaces a cache with %s and leaves the repository around it alone", async (_case, head) => {
+    const root = await site([]);
+    git(root, "init", "--quiet");
+    const cache = join(root, ".cache/source/knotum/gadgets.git");
+    await mkdir(cache, { recursive: true });
+    await writeFile(join(cache, "HEAD"), head);
+
+    const snapshot = await fetchPinnedCommit(pinned(), {
+      cacheDirectory: join(root, ".cache"),
+      source: gadgets.directory,
+    });
+
+    expect(snapshot.commit).toBe(gadgets.head);
+    expect(await exists(join(root, ".git/shallow"))).toBe(false);
+    expect(() => git(root, "cat-file", "-e", gadgets.head)).toThrow();
+  });
+
+  it("works when the user allows bare repositories only by explicit path", async () => {
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "safe.bareRepository");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "explicit");
+
+    const snapshot = await fetchPinnedCommit(pinned(), {
+      cacheDirectory: await site([]),
+      source: gadgets.directory,
+    });
+
+    expect((await snapshot.readFile("docs/public/index.md")).length).toBeGreaterThan(0);
+  });
+
+  it("rejects a pinned tag object, also on a second attempt", async () => {
+    const copy = await fixtureRepository("gadgets");
+    scratch.push(copy.directory);
+    git(copy.directory, "tag", "--annotate", "--message=Release", "v0.1.0");
+    const tag = git(copy.directory, "rev-parse", "refs/tags/v0.1.0");
+    const cacheDirectory = await site([]);
+    const fetchTag = () =>
+      fetchPinnedCommit(
+        { repository: "knotum/gadgets", product: "gadgets", commit: tag },
+        { cacheDirectory, source: copy.directory },
+      );
+
+    await expect(fetchTag()).rejects.toThrow(`${tag} is not a commit in knotum/gadgets.`);
+    await expect(fetchTag()).rejects.toThrow(`${tag} is not a commit in knotum/gadgets.`);
+  });
+
+  it("gives up on a source that accepts the connection and never answers", async () => {
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => sockets.add(socket));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as { port: number };
+
+    try {
+      await expect(
+        fetchPinnedCommit(pinned(), {
+          cacheDirectory: await site([]),
+          source: `git://127.0.0.1:${port}/gadgets.git`,
+          timeoutSeconds: 1,
+        }),
+      ).rejects.toThrow("Git timed out after 1 seconds.");
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    }
+  });
+
+  it("keeps credentials of a source URL out of the error", async () => {
+    const failure = await fetchPinnedCommit(pinned(), {
+      cacheDirectory: await site([]),
+      source: "git://user:synthetic-token@127.0.0.1:1/gadgets.git",
+      timeoutSeconds: 30,
+    }).catch((cause: Error) => cause);
+
+    expect(failure).toBeInstanceOf(FetchError);
+    expect((failure as Error).message).toContain("from git://127.0.0.1:1/gadgets.git");
+    expect((failure as Error).message).not.toContain("synthetic-token");
   });
 
   it("fails for a source that does not exist and names it", async () => {
@@ -135,9 +251,38 @@ describe("importProducts", () => {
       sources: new Map([["knotum/gadgets", gadgets.directory]]),
     });
 
+    expect(result.ok).toBe(false);
     expect(result.findings.flatMap((f) => f.diagnostics.map((d) => [d.code, d.file]))).toEqual([
       ["import/fetch-failed", "product-docs.json"],
     ]);
+  });
+
+  it("fetches every product, also after one could not be fetched", async () => {
+    const root = await site([
+      { repository: "knotum/gadgets", commit: "0123456789abcdef0123456789abcdef01234567" },
+      { repository: "knotum/broken", commit: broken.head },
+    ]);
+
+    const result = await importProducts({
+      root,
+      sources: new Map([
+        ["knotum/gadgets", gadgets.directory],
+        ["knotum/broken", broken.directory],
+      ]),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((f) => f.pin?.repository)).toEqual(["knotum/gadgets", "knotum/broken"]);
+  });
+
+  it("says that a pin file cannot be read when it exists", async () => {
+    const root = await mkdtemp(join(tmpdir(), "product-docs-site-"));
+    scratch.push(root);
+    await mkdir(join(root, "product-docs.json"));
+
+    const result = await importProducts({ root });
+
+    expect(result.findings.flatMap((f) => f.diagnostics.map((d) => d.code))).toEqual(["pins/unreadable"]);
   });
 
   it("fails for an invalid or missing pin file before fetching anything", async () => {
@@ -196,6 +341,40 @@ describe("product-docs import", () => {
     expect(report.findings[0].diagnostics.length).toBe(7);
   });
 
+  it("exits with 1 when a pinned commit cannot be fetched", async () => {
+    const root = await site([
+      { repository: "knotum/gadgets", commit: "0123456789abcdef0123456789abcdef01234567" },
+    ]);
+    const result = await run(root, ["--source", `knotum/gadgets=${gadgets.directory}`]);
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain("import/fetch-failed");
+    expect(result.stdout).not.toContain("No products are pinned.");
+  });
+
+  it("resolves a relative source against the caller's directory", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    let stdout = "";
+    const code = await main(["import", "--source", `knotum/gadgets=./${basename(gadgets.directory)}`], {
+      stdout: (text) => (stdout += text),
+      stderr: () => undefined,
+      cwd: dirname(gadgets.directory),
+      root,
+    });
+
+    expect(code).toBe(0);
+    expect(stdout).toContain("Imported knotum/gadgets");
+  });
+
+  it("takes several sources from the environment, separated by commas", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    const result = await run(root, [], `knotum/gadgets=${gadgets.directory},knotum/other=${broken.directory}`);
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain("pins/unknown-source");
+    expect(result.stdout).toContain("knotum/other");
+  });
+
   it("exits with 2 for a source that is not a pair", async () => {
     const result = await run(await site([]), ["--source", "knotum/gadgets"]);
 
@@ -207,5 +386,29 @@ describe("product-docs import", () => {
     const result = await run(await site([]), []);
 
     expect(result).toMatchObject({ code: 0, stdout: "No products are pinned.\n" });
+  });
+});
+
+describe("the build", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+
+  it("imports the pinned documentation before Next.js builds", async () => {
+    const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+
+    expect(scripts.build).toMatch(/^node src\/lib\/product-docs\/cli\.ts import && next build$/);
+  });
+
+  it("passes PRODUCT_DOCS_SOURCES to the command", async () => {
+    const failure = await promisify(execFile)(
+      process.execPath,
+      [join(root, "src/lib/product-docs/cli.ts"), "import"],
+      { env: { ...process.env, PRODUCT_DOCS_SOURCES: "not-a-pair" } },
+    ).then(
+      () => undefined,
+      (cause: { code: number; stderr: string }) => cause,
+    );
+
+    expect(failure?.code).toBe(2);
+    expect(failure?.stderr).toContain("is not a source");
   });
 });
