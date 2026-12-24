@@ -1,6 +1,7 @@
 # Product documentation manifest and publication
 
-Status: Accepted for the Sheetsmith pilot.
+Status: Accepted for the Sheetsmith pilot. Amended on 2026-12-24: the site
+imports product documentation during its build. See [Delivery](#delivery).
 
 Each product owns its public documentation in `docs/public/`. A single
 `docs/public/manifest.json` selects the pages to publish and orders the
@@ -8,9 +9,8 @@ navigation. File paths determine public URLs. Moving a page between visual
 groups keeps its URL stable.
 
 The pilot covers portable Markdown from public product repositories. The
-examples assume the proposed `docs/public/` layout. The Sheetsmith pilot
-commit still uses `docs/user/`. Generated API reference pages are outside
-the scope of this manifest.
+examples use the `docs/public/` layout, which Sheetsmith adopts for the
+pilot. Generated API reference pages are outside the scope of this manifest.
 
 ## Sheetsmith example
 
@@ -95,7 +95,7 @@ URLs intact. Moving the files changes their URLs.
 Only listed Markdown pages under `docs/public/` are eligible for publication.
 Apply the same selection to navigation, search, Markdown and AI exports.
 Reject manifest entries outside the public directory, missing pages and
-duplicate URLs before activating a release. Check the final URLs after
+duplicate URLs before the build publishes anything. Check the final URLs after
 resolving `index.md`. For example, `guides.md` and `guides/index.md` both
 claim `/sheetsmith/guides`. Reject collisions with platform endpoints such
 as `/api/search` and product export paths. A link to an unlisted Markdown
@@ -119,7 +119,7 @@ oversized assets and invalid uses such as an embedded PDF. Reject SVG until
 the importer can sanitize it. ZIP archives are outside the pilot.
 Never fetch external assets automatically.
 
-## Resolving links at the release commit
+## Resolving links at the pinned commit
 
 Keep relative Markdown links in the product repository. Resolve them against
 the directory of the referring file at the exact commit being imported.
@@ -143,7 +143,7 @@ For example, from `docs/public/index.md` in Sheetsmith:
 
 The pilot allows these GitHub links for public repositories, including links
 to schemas, fixtures and developer guides. Check that the target exists at
-the released commit. Never fall back to a branch or use a GitHub link to
+the pinned commit. Never fall back to a branch or use a GitHub link to
 bypass asset validation. Revisit this policy after reviewing the pilot.
 
 ## Links in Markdown and AI exports
@@ -186,7 +186,7 @@ before enabling caching in production.
 
 Product repositories own accuracy and usability. The shared workflows
 coordinate checks. Knotum Docs enforces the technical publication boundary
-when importing a release.
+in every build.
 
 1. **Pull request checks.** Validate Markdown structure, the manifest, links,
    anchors, assets and URL uniqueness. Where possible, run complete examples
@@ -206,32 +206,85 @@ when importing a release.
 Keep editorial findings separate from deterministic import failures.
 Maintainers can focus on exceptions, consequential decisions and spot checks.
 
-## Release lifecycle
+## Delivery
 
-The shared release workflow sends an authenticated webhook identifying the
-repository and released commit. Verify that the sender may publish that
-product. The importer fetches that revision, validates the selected
-content in a staging directory and activates it as a unit on persistent local
-storage. Record the active commit for each product. Repeating the same
-release must be safe. A delayed or concurrent import must never replace a
-newer release with an older one.
+The documentation site imports product documentation while it builds. It has
+no webhook endpoint, no persistent storage and no step that activates content
+in a running site. A deployment is reproducible from this repository alone,
+the pin is reviewed like any other change and reverting it restores the
+previous documentation.
 
-If an import fails, keep the previous content active and report the failure
-to the workflow. Allow retrying the import independently of the product release.
+### Pins
 
-Serve one current release per product at a stable URL. Refresh navigation,
-search and exports together without rebuilding the application. Keep imported
-content out of the documentation site's Git history.
+`product-docs.json` in this repository pins one commit per product. It adds
+the version once the product has published a release.
+
+```json
+{
+  "products": [
+    {
+      "repository": "knotum/sheetsmith",
+      "commit": "<full commit SHA>",
+      "version": "0.1.0"
+    }
+  ]
+}
+```
+
+Only listed products are imported. Adding a product is a reviewed change to
+this file. Use a full commit SHA. Never pin a branch or a tag name.
+
+### Build
+
+Every build fetches each pinned commit from the public product repository and
+validates it against this specification. It generates the pages, navigation,
+search index, Markdown and AI exports from that one import, so they always
+describe the same commit. Keep imported content out of this repository's Git
+history.
+
+A commit that cannot be fetched or any validation error fails the build. Report
+each finding with its file and position. Never publish a partial import. The
+deployed site only changes with a successful build, so it keeps serving its
+content until then.
+
+The health endpoint reports the pinned commit and version of each product.
+Compare it with `product-docs.json` to see what a deployment serves.
+
+### Releases
+
+1. The product publishes a release. Its tag `vX.Y.Z` points at a commit on the
+   default branch.
+2. The product's release workflow notifies this repository with the product
+   repository, the version and the commit.
+3. The pin workflow treats the notification as untrusted. It accepts only
+   products already listed in `product-docs.json`, checks with GitHub that the
+   release tag exists in the product repository and points at the commit, and
+   ignores a release that is not newer than the pinned version. It then opens
+   a pull request that changes only this pin. Repeating a notification for the
+   pinned release changes nothing. The maintainer can start the workflow by
+   hand to retry.
+4. The checks run on the pin pull request, including the production build with
+   the import. Merging it publishes the release with the next deployment of
+   the default branch.
+
+Serve one pinned commit per product at a stable URL. To return to an earlier
+release, revert the pin.
 
 ## Pilot acceptance checks
 
-- Import the five listed Sheetsmith pages. Confirm that the entry page has
-  one heading, the sidebar uses its label and each page appears once in the
-  product index. Check that developer guides remain external links.
+- Build the site with Sheetsmith pinned. Confirm that the five listed pages
+  are imported, the entry page has one heading, the sidebar uses its label and
+  each page appears once in the product index. Check that developer guides
+  remain external links.
 - Follow links from copied Markdown and both indexes without a base URL.
   Verify fragments, pinned repository links and absolute asset URLs.
-- Stage a broken link or unsupported asset. Check that the active release
-  still serves the same pages, search results and exports.
-- Activate a release that adds a page and removes another. Check the start
-  page, navigation, search, Markdown and AI exports without a rebuild.
-  Replay the previous release notification and verify the active commit.
+- Pin a commit with a broken link or an unsupported asset. Check that the
+  build fails, names the file and position and leaves nothing to deploy.
+- Pin a commit that adds a page and removes another, then rebuild. Check the
+  start page, navigation, search, Markdown and AI exports. The new page
+  appears in all of them and the removed page in none.
+- Run the pin update for the release that is already pinned and check that it
+  changes nothing. Check that it refuses an unknown product, an older version
+  and a tag that does not point at the given commit.
+- Build the container image and start it. Check that it serves the pages and
+  exports and that the health endpoint reports the pinned commit.
