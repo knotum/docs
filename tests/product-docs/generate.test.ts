@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { closeOpenFence } from "@/lib/product-docs/exports";
 import { generateSite, writeSite, type GeneratedFiles } from "@/lib/product-docs/generate";
 import type { ImportedProduct } from "@/lib/product-docs/import";
 import { validateRelease } from "@/lib/product-docs/importer";
@@ -52,7 +53,7 @@ const text = (path: string) => {
 beforeAll(async () => {
   gadgets = await product("knotum/gadgets");
   const result = generateSite([gadgets], site);
-  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  if (!result.ok) throw new Error(JSON.stringify(result.findings));
   files = result.files;
 });
 
@@ -86,12 +87,33 @@ describe("generateSite", () => {
       title: "Gadgets",
       description: "Assemble example gadgets from YAML.",
       root: true,
-      pages: ["./index", "---Guides---", "./assembly", "./wiring", "./reference"],
+      pages: ["./index.md", "---Guides---", "./assembly.md", "./wiring.md", "./reference"],
     });
     expect(JSON.parse(text("content/docs/gadgets/reference/meta.json"))).toEqual({
       title: "Reference",
-      pages: ["./index", "./commands"],
+      pages: ["./index.md", "./commands.md"],
     });
+  });
+
+  it("tells a page from the folder of the same name in the sidebar", async () => {
+    const widgets = await product("knotum/widgets", {
+      "docs/public/manifest.json": JSON.stringify({
+        title: "Widgets",
+        description: "Example widgets.",
+        pages: ["index.md", "tools.md", { folder: "tools", title: "Tools", pages: ["hammer.md"] }],
+      }),
+      "docs/public/index.md": "# Widgets\n",
+      "docs/public/tools.md": "# All tools\n",
+      "docs/public/tools/hammer.md": "# Hammer\n",
+    });
+    const result = generateSite([widgets], site);
+    if (!result.ok) throw new Error("expected a site");
+
+    expect(JSON.parse(result.files.get("content/docs/widgets/meta.json") as string).pages).toEqual([
+      "./index.md",
+      "./tools.md",
+      "./tools",
+    ]);
   });
 
   it("gives each page its title, label, title anchor and source as frontmatter", () => {
@@ -203,6 +225,57 @@ describe("generateSite", () => {
     );
   });
 
+  it("keeps a title as text in index links", async () => {
+    const widgets = await small("knotum/widgets", {
+      "index.md": "# Widgets\n",
+      "init.md": "# `__init__` & `*more*` <https://example.com>\n",
+    });
+    const result = generateSite([widgets], site);
+    if (!result.ok) throw new Error("expected a site");
+    const index = result.files.get("content/export/widgets/llms.txt") as string;
+
+    expect(index).toContain(
+      "- [\\_\\_init\\_\\_ \\& \\*more\\* https://example.com](https://docs.example.com/widgets/init)",
+    );
+    // Read as Markdown again, the label is the title.
+    const link = fromMarkdown(index.split("\n").at(-2)!).children[0];
+    expect(JSON.stringify(link)).toContain('"value":"__init__ & *more* https://example.com"');
+  });
+
+  it("closes a code block that a page leaves open before the next page of a full text", async () => {
+    const widgets = await small("knotum/widgets", {
+      "index.md": "# Widgets\n\n````yaml\nopen: true\n```\n",
+      "next.md": "# Next\n\n- ```sh\n  in a list\n",
+      "last.md": "# Last\n",
+    });
+    const result = generateSite([widgets], site);
+    if (!result.ok) throw new Error("expected a site");
+    const full = result.files.get("content/export/widgets/llms-full.txt") as string;
+
+    expect(full).toContain("open: true\n```\n````\n\n---\n\nPage: https://docs.example.com/widgets/next\n");
+    // A block inside a list ends with the list.
+    expect(full).toContain("  in a list\n\n---\n\nPage: https://docs.example.com/widgets/last\n");
+    expect(
+      fromMarkdown(full)
+        .children.filter((node) => node.type === "heading")
+        .map((node) => node.position?.start.line),
+    ).toHaveLength(3);
+    // The page itself is exported as it is written.
+    expect(result.files.get("content/export/widgets.md")).toBe("# Widgets\n\n````yaml\nopen: true\n```\n");
+  });
+
+  it.each([
+    ["```\ncode\n```\n", undefined],
+    ["~~~\ncode\n~~~~\n", undefined],
+    ["    indented\n", undefined],
+    ["Text\n", undefined],
+    ["```\ncode\n", "```\ncode\n```\n"],
+    ["Text\n\n~~~sh\ncode\n```\n\n", "Text\n\n~~~sh\ncode\n```\n~~~\n"],
+    ["````", "````\n````\n"],
+  ])("closes %j only when it ends in an open code block", (page, closed) => {
+    expect(closeOpenFence(page)).toBe(closed ?? page);
+  });
+
   it("escapes brackets of a title in index links and keeps every character in frontmatter", async () => {
     const widgets = await small("knotum/widgets", {
       "index.md": '# Lists [beta] and "quotes": yes\\\\no\n',
@@ -224,16 +297,47 @@ describe("generateSite", () => {
       "a.md": "# A\n\nSee the [guide] and the [Start].\n\n[Guide]: b.md\n[start]: index.md\n",
       "b.md": "# B\n\nBack to the [start].\n\n[start]: index.md\n",
     });
-    const result = generateSite([widgets], site);
+    const result = generateSite([gadgets, widgets], site);
 
     expect(result.ok).toBe(false);
-    expect(result.ok ? [] : result.diagnostics).toEqual([
-      expect.objectContaining({
-        code: "export/ambiguous-label",
-        file: "docs/public/a.md",
-        line: 5,
-        message: expect.stringContaining("knotum/widgets:docs/public/index.md"),
-      }),
+    expect(result.ok ? [] : result.findings).toEqual([
+      {
+        release: widgets.release,
+        diagnostics: [
+          expect.objectContaining({
+            code: "export/ambiguous-label",
+            file: "docs/public/a.md",
+            line: 5,
+            message: expect.stringContaining("knotum/widgets:docs/public/index.md"),
+          }),
+        ],
+      },
+    ]);
+  });
+
+  it("rejects a link label that two products define with different destinations", async () => {
+    const pages = (other: string) => ({
+      "index.md": `# Start\n\nSee the [guide].\n\n[guide]: ${other}\n`,
+      "a.md": "# A\n",
+      "b.md": "# B\n",
+    });
+    const widgets = await small("knotum/widgets", pages("a.md"));
+    const levers = await small("knotum/levers", pages("b.md"));
+    const result = generateSite([widgets, levers], site);
+
+    // Each product is fine alone. The site joins both.
+    expect(generateSite([levers], site).ok).toBe(true);
+    expect(result.ok ? [] : result.findings).toEqual([
+      {
+        release: levers.release,
+        diagnostics: [
+          expect.objectContaining({
+            code: "export/ambiguous-label",
+            file: "docs/public/index.md",
+            message: expect.stringContaining("knotum/widgets:docs/public/index.md"),
+          }),
+        ],
+      },
     ]);
   });
 
@@ -266,7 +370,7 @@ describe("writeSite", () => {
     await writeFile(join(root, "public", "robots.txt"), "User-agent: *\n");
 
     await writeSite(files, root);
-    expect(await list()).toEqual([...files.keys(), "content/generated.json", "public/robots.txt"].sort());
+    expect(await list()).toEqual([...files.keys(), "public/robots.txt"].sort());
     expect(await readFile(join(root, "public/gadgets/assets/diagram.png"))).toEqual(
       Buffer.from(files.get("public/gadgets/assets/diagram.png") as Uint8Array),
     );
@@ -276,8 +380,35 @@ describe("writeSite", () => {
     if (!next.ok) throw new Error("expected a site");
     await writeSite(next.files, root);
 
+    expect(await list()).toEqual([...next.files.keys(), "public/robots.txt"].sort());
+    // The folder of a product that published assets only is gone too.
+    expect(await readdir(join(root, "public"))).toEqual(["robots.txt"]);
+  });
+
+  it("removes the assets of every product and nothing else below public", async () => {
+    // Whatever an earlier or interrupted run left: no record says what it wrote.
+    for (const path of [
+      "public/old/assets/stale.png",
+      "public/kept/assets/stale.png",
+      "public/kept/logo.png",
+      "public/kept/images/assets/own.png",
+      "public/assets",
+      "content/generated.json",
+    ]) {
+      await mkdir(join(root, path, ".."), { recursive: true });
+      await writeFile(join(root, path), "null");
+    }
+
+    await writeSite(files, root);
+
     expect(await list()).toEqual(
-      [...next.files.keys(), "content/generated.json", "public/robots.txt"].sort(),
+      [
+        ...files.keys(),
+        "public/assets",
+        "public/kept/images/assets/own.png",
+        "public/kept/logo.png",
+        "public/robots.txt",
+      ].sort(),
     );
   });
 

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { error, type Diagnostic } from "./diagnostics.ts";
 import { fullText, productIndex, siteIndex, type ExportedProduct } from "./exports.ts";
@@ -14,8 +14,10 @@ export const CONTENT_DIRECTORY = "content/docs";
 export const EXPORT_DIRECTORY = "content/export";
 /** Directory whose files the site serves as they are. */
 export const STATIC_DIRECTORY = "public";
-/** Record of what the last run wrote outside the two content directories. */
-const RECORD_PATH = "content/generated.json";
+/** Folder of a product below the static directory that holds its assets. */
+const PUBLISHED_ASSETS = "assets";
+/** Record that earlier versions of the import kept. Nothing reads it. */
+const OLD_RECORD_PATH = "content/generated.json";
 
 export interface SiteIdentity {
   readonly name: string;
@@ -24,9 +26,15 @@ export interface SiteIdentity {
 
 export type GeneratedFiles = Map<string, string | Uint8Array>;
 
+/** Findings in the documentation of one product. */
+export interface ProductFindings {
+  readonly release: ValidatedRelease;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
 export type GenerateResult =
   | { readonly ok: true; readonly files: GeneratedFiles }
-  | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
+  | { readonly ok: false; readonly findings: readonly ProductFindings[] };
 
 /**
  * Builds every file the site needs from the validated products: pages and
@@ -81,8 +89,11 @@ export function generateSite(
     );
   }
 
-  const diagnostics = ambiguousLabels(products, site.origin);
-  if (diagnostics.length > 0) return { ok: false, diagnostics };
+  const findings = ambiguousLabels(
+    products.map(({ release }) => release),
+    site.origin,
+  );
+  if (findings.length > 0) return { ok: false, findings };
 
   files.set(`${EXPORT_DIRECTORY}/llms.txt`, siteIndex(exported, site));
   files.set(`${EXPORT_DIRECTORY}/llms-full.txt`, fullText(exported, site.origin));
@@ -112,8 +123,9 @@ function navigationFiles(release: ValidatedRelease): Map<string, FolderMeta> {
         case "page": {
           const path = publicPaths.get(node.sourcePath);
           if (path === undefined) throw new Error(`${node.sourcePath} is not a listed page.`);
-          // `./` marks a path, so no file name reads as other syntax.
-          return [`./${path.slice(folder ? folder.length + 1 : 0, -PAGE_EXTENSION.length)}`];
+          // `./` marks a path, so no file name reads as other syntax. The
+          // extension tells the page `tools.md` from the folder `tools`.
+          return [`./${path.slice(folder ? folder.length + 1 : 0)}`];
         }
         case "group":
           return [`---${node.label}---`, ...itemsOf(node.children, folder)];
@@ -136,18 +148,22 @@ function navigationFiles(release: ValidatedRelease): Map<string, FolderMeta> {
 }
 
 /**
- * Finds link labels that two pages define with different destinations.
- * Full-text exports join pages, and a reader of the joined text follows
- * the first definition of a label for every page.
+ * Finds link labels that two pages define with different destinations, by
+ * the product of the later page. Full-text exports join pages, and a reader
+ * of the joined text follows the first definition of a label for every
+ * page. The site joins every product, so the import checks all of them
+ * together. A product can check its own pages before a release.
  */
-function ambiguousLabels(
-  products: readonly ImportedProduct[],
+export function ambiguousLabels(
+  releases: readonly ValidatedRelease[],
   origin: string,
-): Diagnostic[] {
+): ProductFindings[] {
   const first = new Map<string, { href: string; where: string }>();
-  const diagnostics: Diagnostic[] = [];
+  const findings: ProductFindings[] = [];
 
-  for (const { release } of products) {
+  for (const release of releases) {
+    const diagnostics: Diagnostic[] = [];
+
     for (const page of release.pages) {
       const where = `${release.repository}:${page.sourcePath}`;
 
@@ -169,33 +185,31 @@ function ambiguousLabels(
         }
       }
     }
+    if (diagnostics.length > 0) findings.push({ release, diagnostics });
   }
-  return diagnostics;
+  return findings;
 }
 
 /**
  * Replaces the generated files below `root`. Removes what an earlier run
  * wrote first, so pages and assets that are no longer published disappear.
+ * The import owns the two content directories and every
+ * `public/<product>/assets`, as `.gitignore` says, and nothing else.
  */
 export async function writeSite(files: GeneratedFiles, root: string): Promise<void> {
-  const record = await readFile(join(root, RECORD_PATH), "utf8")
-    .then((text) => JSON.parse(text) as { directories?: unknown })
-    .catch(() => ({ directories: [] }));
-  const earlier = Array.isArray(record.directories)
-    ? record.directories.filter(
-        (path): path is string =>
-          typeof path === "string" && /^public\/[a-z0-9-]+\/assets$/.test(path),
-      )
-    : [];
-
-  const assetDirectories = new Set<string>();
-  for (const path of files.keys()) {
-    const match = /^public\/[a-z0-9-]+\/assets(?=\/)/.exec(path);
-    if (match) assetDirectories.add(match[0]);
+  for (const path of [CONTENT_DIRECTORY, EXPORT_DIRECTORY, OLD_RECORD_PATH]) {
+    await rm(join(root, path), { recursive: true, force: true });
   }
 
-  for (const directory of [CONTENT_DIRECTORY, EXPORT_DIRECTORY, ...earlier, ...assetDirectories]) {
-    await rm(join(root, directory), { recursive: true, force: true });
+  const published = await readdir(join(root, STATIC_DIRECTORY), { withFileTypes: true }).catch(
+    () => [],
+  );
+  for (const entry of published) {
+    if (!entry.isDirectory()) continue;
+    const directory = join(root, STATIC_DIRECTORY, entry.name);
+    await rm(join(directory, PUBLISHED_ASSETS), { recursive: true, force: true });
+    // Only when the assets were all it held: other files are not generated.
+    await rmdir(directory).catch(() => undefined);
   }
   // The site reads this directory even when no product is pinned.
   await mkdir(join(root, CONTENT_DIRECTORY), { recursive: true });
@@ -206,10 +220,5 @@ export async function writeSite(files: GeneratedFiles, root: string): Promise<vo
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, content);
   }
-
-  await writeFile(
-    join(root, RECORD_PATH),
-    `${JSON.stringify({ directories: [...assetDirectories].sort() }, null, 2)}\n`,
-  );
 }
 

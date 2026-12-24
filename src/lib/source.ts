@@ -1,3 +1,4 @@
+import type { Folder } from "fumadocs-core/page-tree";
 import { loader } from "fumadocs-core/source";
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { defineDocs } from "fumadocs-mdx/macro";
@@ -57,15 +58,26 @@ export const source = loader(docs.toFumadocsSource(), {
 export function getProducts(): { name: string; description?: string; url: string }[] {
   return source.getPageTree().children.flatMap((node) => {
     if (node.type !== "folder" || !node.root) return [];
-    const entry = node.index ?? node.children.find((child) => child.type === "page");
-    if (entry?.type !== "page") return [];
+    const url = productEntryUrl(node);
+    if (url === undefined) return [];
 
     return [
       {
         name: typeof node.name === "string" ? node.name : "",
         description: typeof node.description === "string" ? node.description : undefined,
-        url: entry.url,
+        url,
       },
     ];
   });
+}
+
+/**
+ * The entry page of a product folder: `/<product>`, wherever the manifest
+ * lists it. The first page of the sidebar can be another one.
+ */
+export function productEntryUrl(folder: Folder): string | undefined {
+  const pages = [folder.index, ...folder.children].flatMap((node) =>
+    node?.type === "page" ? [node.url] : [],
+  );
+  return pages.find((url) => /^\/[^/]+$/.test(url.slice(docsRoute.length))) ?? pages[0];
 }

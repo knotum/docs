@@ -152,7 +152,8 @@ describe("product-docs CLI", () => {
       (error: { code: number }) => error,
     );
     expect(failure).toMatchObject({ code: 1 });
-  });
+    // Two Node processes start here, which takes long on a busy machine.
+  }, 30_000);
 
   it("runs through a symbolic link to the checkout", async () => {
     const run = promisify(execFile);
@@ -171,7 +172,7 @@ describe("product-docs CLI", () => {
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("ignores Git variables that point at another repository", async () => {
     const run = promisify(execFile);

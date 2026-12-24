@@ -10,6 +10,13 @@ export default defineConfig({
     remarkHeadingOptions: { customId: false },
     remarkCodeTabOptions: false,
     remarkNpmOptions: false,
-    rehypeCodeOptions: { fallbackLanguage: "text", tab: false },
+    rehypeCodeOptions: {
+      fallbackLanguage: "text",
+      tab: false,
+      // A code example is shown as written: no comment in it and no word
+      // after the language of its fence changes how it is displayed.
+      transformers: [],
+      parseMetaString: () => ({}),
+    },
   },
 });

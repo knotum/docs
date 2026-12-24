@@ -10,11 +10,23 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
   const page = source.getPage(slug.slice(0, -1));
   if (!page) notFound();
 
-  return generateOGImage({
-    title: page.data.title,
-    description: page.data.description,
-    site: appName,
-  });
+  // A title comes from a product repository. The renderer cannot draw every
+  // script and loads glyphs it lacks from other hosts, so a title it fails
+  // on gets the image of the site instead of a failed build.
+  for (const title of [page.data.title, appName]) {
+    try {
+      const image = generateOGImage({
+        title,
+        description: title === appName ? undefined : page.data.description,
+        site: appName,
+      });
+      // The image is drawn while the body is read.
+      return new Response(await image.arrayBuffer(), { headers: image.headers });
+    } catch (cause) {
+      if (title === appName) throw cause;
+    }
+  }
+  notFound();
 }
 
 export function generateStaticParams() {

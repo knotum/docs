@@ -4,12 +4,17 @@ import pins from "../product-docs.json";
 
 /** URL prefixes of the pinned products, such as `sheetsmith`. */
 const products = new Set(
-  pins.products.map(({ repository }) => repository.split("/")[1]),
+  // The type of an empty list in the pin file names no repository.
+  (pins.products as { repository: string }[]).map(
+    ({ repository }) => repository.split("/")[1],
+  ),
 );
 
 export const config = {
-  // Pages only: no Next.js internals and no paths with a file extension.
-  matcher: ["/((?!_next/|og/|api/|health$|.*\\.[^/]*$).+)"],
+  // Everything but Next.js internals and the routes that are no pages. A
+  // page name may hold a dot and a product may be named `api`, so neither
+  // a file extension nor that prefix rules a path out.
+  matcher: ["/((?!_next/|og/|api/search$|health$).+)"],
 };
 
 /**
@@ -19,12 +24,13 @@ export const config = {
  */
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const [, product, section] = pathname.split("/");
+  const [, product, section, file] = pathname.split("/");
 
   if (
     !product ||
     !products.has(product) ||
-    section === "assets" ||
+    // A file below `assets`, not a page that is named `assets`.
+    (section === "assets" && file) ||
     /\.(md|txt)$/.test(pathname) ||
     !isMarkdownPreferred(request)
   ) {

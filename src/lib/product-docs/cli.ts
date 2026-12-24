@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatDiagnostic, singleLine, type Diagnostic } from "./diagnostics.ts";
 import { GitSnapshot, githubRepositoryOf, workTreeProblem } from "./git-snapshot.ts";
-import { generateSite, writeSite } from "./generate.ts";
+import { ambiguousLabels, generateSite, writeSite } from "./generate.ts";
 import { importProducts, type ImportResult } from "./import.ts";
 import { validateRelease, type ValidationResult } from "./importer.ts";
 import { productSlugFromRepository } from "./navigation.ts";
@@ -81,9 +81,16 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           origin: SITE_ORIGIN,
         });
         if (!site.ok) {
+          const pinOf = new Map(result.products.map(({ pin, release }) => [release, pin]));
           result = {
             ok: false,
-            findings: [...result.findings, { diagnostics: site.diagnostics }],
+            findings: [
+              ...result.findings,
+              ...site.findings.map(({ release, diagnostics }) => ({
+                pin: pinOf.get(release),
+                diagnostics,
+              })),
+            ],
           };
         } else if (!args.check) {
           await writeSite(site.files, io.root);
@@ -121,7 +128,16 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     }
 
     const snapshot = await GitSnapshot.open(directory, args.commit ?? "HEAD");
-    const result = await validateRelease(snapshot, { repository });
+    let result = await validateRelease(snapshot, { repository });
+    if (result.ok) {
+      // What the import checks across pages, so a valid commit also imports.
+      const labels = ambiguousLabels([result.release], SITE_ORIGIN).flatMap(
+        ({ diagnostics }) => diagnostics,
+      );
+      if (labels.length > 0) {
+        result = { ok: false, diagnostics: [...result.diagnostics, ...labels] };
+      }
+    }
 
     io.stdout(
       args.json

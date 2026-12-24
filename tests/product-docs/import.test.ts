@@ -413,6 +413,50 @@ describe("product-docs import", () => {
     expect(await readdir(join(root, "content/docs"))).toEqual(["gadgets"]);
   });
 
+  it("fails for pages that full texts cannot join, names the product and writes nothing", async () => {
+    const { directory } = await fixtureRepository("gadgets");
+    scratch.push(directory);
+    const pages = join(directory, "docs", "public");
+    for (const [page, target] of [
+      ["assembly.md", "wiring.md"],
+      ["wiring.md", "assembly.md"],
+    ] as const) {
+      const text = await readFile(join(pages, page), "utf8");
+      await writeFile(join(pages, page), `${text}\nSee the [other guide].\n\n[other guide]: ${target}\n`);
+    }
+    git(directory, "commit", "--quiet", "--all", "--message=Labels");
+    const head = git(directory, "rev-parse", "HEAD");
+    const root = await site([{ repository: "knotum/gadgets", commit: head }]);
+    const source = ["--source", `knotum/gadgets=${directory}`];
+
+    const failed = await run(root, source);
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).toContain(`knotum/gadgets at ${head.slice(0, 12)}:\n  docs/public/wiring.md:`);
+    expect(failed.stdout).toContain("export/ambiguous-label");
+    expect(failed.stdout).toContain("Import failed: 1 error, ");
+    expect(failed.stdout).not.toContain("Generated");
+    expect(await readdir(root)).toEqual([".cache", "product-docs.json"]);
+
+    const report = JSON.parse((await run(root, ["--json", ...source])).stdout);
+    expect(report.findings.at(-1)).toMatchObject({
+      repository: "knotum/gadgets",
+      commit: head,
+      diagnostics: [{ code: "export/ambiguous-label" }],
+    });
+
+    // The product's own check finds it before a release.
+    let stdout = "";
+    const code = await main(["validate", directory], {
+      stdout: (text) => (stdout += text),
+      stderr: () => {},
+      cwd: directory,
+      root: directory,
+    });
+    expect(code).toBe(1);
+    expect(stdout).toContain("export/ambiguous-label");
+    expect(stdout).toContain("Invalid: knotum/gadgets");
+  });
+
   it("exits with 2 for a source that is not a pair", async () => {
     const result = await run(await site([]), ["--source", "knotum/gadgets"]);
 
