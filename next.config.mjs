@@ -15,6 +15,8 @@ const products = pins.products
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,
+  // A self-contained server in .next/standalone, which the Dockerfile copies.
+  output: "standalone",
   async rewrites() {
     if (!products) return [];
 

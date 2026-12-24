@@ -1,0 +1,30 @@
+# Dependencies and build output are created inside the image.
+node_modules
+.next
+.source
+next-env.d.ts
+*.tsbuildinfo
+
+# The image build fetches and generates the product documentation itself.
+# A local fetch cache can hold commits that GitHub does not have.
+.cache
+content
+public/*/assets
+
+# Local environment files are never baked in.
+.env*
+
+# Version control, CI and tooling
+.git
+.github
+.claude
+.agents
+.vscode
+
+# Not needed to build the site
+Dockerfile
+.dockerignore
+README.md
+docs
+tests
+scripts

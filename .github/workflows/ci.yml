@@ -1,7 +1,8 @@
 name: CI
 
-# Lint, types, tests and the production build on every pull request and on main.
-# The job `check` is the one a ruleset for main should require.
+# Lint, types, tests and the production build on every pull request and on main,
+# plus the container image that the deployment builds from the Dockerfile.
+# The jobs `check` and `image` are the ones a ruleset for main should require.
 
 on:
   push:
@@ -55,3 +56,45 @@ jobs:
 
       - name: Build for production
         run: pnpm build
+
+  # Builds the image like the deployment does and checks what it serves.
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The build fetches the pinned product documentation from github.com.
+      - name: Build the image
+        run: docker build --tag knotum-docs:ci .
+
+      - name: Start the container
+        run: docker run --detach --name docs --publish 127.0.0.1:3000:3000 knotum-docs:ci
+
+      # Uses the health check of the image, which the deployment relies on too.
+      - name: Wait until the container is healthy
+        run: |
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' docs)
+            echo "attempt $attempt: $status"
+            if [ "$status" = healthy ]; then exit 0; fi
+            if [ "$status" = unhealthy ]; then exit 1; fi
+            sleep 2
+          done
+          exit 1
+
+      # Pages, Markdown and AI exports of every product, and the pinned
+      # commits in the health report.
+      - name: Check what the container serves
+        run: node scripts/check-site.mjs http://127.0.0.1:3000
+
+      - name: Check that the server does not run as root
+        run: test "$(docker exec docs id -u)" = 1001
+
+      - name: Show the container log
+        if: always()
+        run: docker logs docs || echo "The container was not started."
