@@ -1,0 +1,147 @@
+import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
+import { promisify } from "node:util";
+import {
+  FileIndex,
+  type FileEntry,
+  type RepositorySnapshot,
+} from "./snapshot.ts";
+
+const run = promisify(execFile);
+const MAX_OUTPUT = 256 * 1024 * 1024;
+
+async function git(
+  directory: string,
+  args: readonly string[],
+): Promise<Buffer> {
+  const { stdout } = await run("git", ["-C", directory, ...args], {
+    encoding: "buffer",
+    maxBuffer: MAX_OUTPUT,
+  });
+  return stdout;
+}
+
+/**
+ * Reads committed objects from a local Git repository, so the content
+ * matches the commit exactly regardless of the working tree.
+ */
+export class GitSnapshot implements RepositorySnapshot {
+  readonly commit: string;
+  readonly source = "git" as const;
+  readonly #directory: string;
+  #index: Promise<{ index: FileIndex; objects: Map<string, string> }> | undefined;
+
+  private constructor(directory: string, commit: string) {
+    this.#directory = directory;
+    this.commit = commit;
+  }
+
+  /** Resolves `revision` to a full commit SHA in the repository at `directory`. */
+  static async open(directory: string, revision: string): Promise<GitSnapshot> {
+    return new GitSnapshot(directory, await resolveCommit(directory, revision));
+  }
+
+  listFiles(): Promise<FileIndex> {
+    return this.#load().then(({ index }) => index);
+  }
+
+  async readFile(path: string): Promise<Uint8Array> {
+    const { index, objects } = await this.#load();
+    const object = objects.get(path);
+
+    if (index.get(path)?.kind !== "file" || !object) {
+      throw new Error(`No regular file at ${path} in commit ${this.commit}`);
+    }
+
+    return new Uint8Array(await git(this.#directory, ["cat-file", "blob", object]));
+  }
+
+  #load() {
+    this.#index ??= git(this.#directory, [
+      "ls-tree",
+      "-r",
+      "-l",
+      "-z",
+      "--full-tree",
+      this.commit,
+    ]).then(parseTree);
+    return this.#index;
+  }
+}
+
+/** Resolves a revision such as `HEAD` or a short SHA to a full commit SHA. */
+export async function resolveCommit(
+  directory: string,
+  revision: string,
+): Promise<string> {
+  const output = await git(directory, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${revision}^{commit}`,
+  ]).catch(() => {
+    throw new Error(`"${revision}" is not a commit in ${directory}`);
+  });
+
+  return output.toString("utf8").trim();
+}
+
+/**
+ * Returns the `owner/name` of the GitHub `origin` remote of the repository
+ * whose top level is `directory`. Returns `undefined` when there is no such
+ * remote or when `directory` only sits inside another repository.
+ */
+export async function githubRepositoryOf(
+  directory: string,
+): Promise<string | undefined> {
+  if (!(await isWorkTreeRoot(directory))) return undefined;
+
+  const url = await git(directory, ["remote", "get-url", "origin"])
+    .then((output) => output.toString("utf8").trim())
+    .catch(() => undefined);
+  const match = url && /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+
+  return match ? match[1] : undefined;
+}
+
+/** True when `directory` is the top level of a Git working tree. */
+export async function isWorkTreeRoot(directory: string): Promise<boolean> {
+  const top = await git(directory, ["rev-parse", "--show-toplevel"])
+    .then((output) => output.toString("utf8").trim())
+    .catch(() => undefined);
+
+  return (
+    top !== undefined &&
+    (await realpath(top)) === (await realpath(directory))
+  );
+}
+
+function parseTree(output: Buffer): {
+  index: FileIndex;
+  objects: Map<string, string>;
+} {
+  const entries: FileEntry[] = [];
+  const objects = new Map<string, string>();
+
+  for (const record of output.toString("utf8").split("\0")) {
+    if (!record) continue;
+    // <mode> SP <type> SP <object> SP+ <size> TAB <path>
+    const match = /^(\d+) (\w+) ([0-9a-f]+) +(\d+|-)\t(.*)$/s.exec(record);
+    if (!match) throw new Error(`Unexpected git ls-tree output: ${record}`);
+
+    const [, mode, , object, size, path] = match;
+    if (!mode || !object || !size || path === undefined) continue;
+
+    if (mode === "160000") {
+      entries.push({ path, kind: "submodule", size: 0 });
+    } else if (mode === "120000") {
+      entries.push({ path, kind: "symlink", size: 0 });
+    } else {
+      entries.push({ path, kind: "file", size: Number(size) });
+      objects.set(path, object);
+    }
+  }
+
+  return { index: new FileIndex(entries), objects };
+}

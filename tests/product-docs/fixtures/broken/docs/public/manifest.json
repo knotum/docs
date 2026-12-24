@@ -1,0 +1,5 @@
+{
+  "title": "Broken gadgets",
+  "description": "A product whose documentation must be rejected.",
+  "pages": ["index.md", "untitled.md", "figures.md"]
+}

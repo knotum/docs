@@ -14,7 +14,8 @@
     "types:check": "next typegen && tsc --noEmit",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest watch"
+    "test:watch": "vitest watch",
+    "product-docs": "node src/lib/product-docs/cli.ts"
   },
   "dependencies": {
     "cn": "^0.5.2",
