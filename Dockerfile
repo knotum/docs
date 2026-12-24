@@ -1,14 +1,15 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Builds the documentation site as a Next.js standalone server.
 # The build fetches the product documentation that product-docs.json pins,
-# so it needs network access to github.com and nothing else from outside.
+# so it needs network access to github.com, besides the package registries
+# that every build of this image uses.
 
 FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS base
 ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     NEXT_TELEMETRY_DISABLED=1
-RUN npm install -g corepack && corepack enable
+RUN npm install -g corepack@0.37.0 && corepack enable
 WORKDIR /app
 
 # --- Build the site ---

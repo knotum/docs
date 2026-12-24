@@ -25,7 +25,11 @@ function check(description, passed, detail = "") {
 
 async function get(path, headers = {}) {
   try {
-    const response = await fetch(origin + path, { headers, redirect: "manual" });
+    const response = await fetch(origin + path, {
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
     return {
       status: response.status,
       type: response.headers.get("content-type") ?? "",
@@ -65,7 +69,7 @@ check("GET /llms.txt answers 200 as text", siteIndex.status === 200 && siteIndex
 const siteFull = await get("/llms-full.txt");
 check("GET /llms-full.txt answers 200 as text", siteFull.status === 200 && siteFull.type.startsWith("text/plain"), `${siteFull.status} ${siteFull.type}`);
 
-for (const { repository } of pins) {
+for (const { repository, commit } of pins) {
   const product = repository.split("/")[1];
   check(`the start page links /${product}`, home.text.includes(`href="/${product}"`));
   check(`/llms.txt links the index of ${product}`, linkedPaths(siteIndex.text).includes(`/${product}/llms.txt`));
@@ -82,6 +86,9 @@ for (const { repository } of pins) {
     const page = await get(path);
     const headings = page.text.match(/<h1[\s>]/g)?.length ?? 0;
     check(`GET ${path} answers 200 as HTML with one h1`, page.status === 200 && page.type.startsWith("text/html") && headings === 1, `${page.status} ${page.type}, ${headings} h1`);
+    // The health report repeats the pin file. The source link of a page
+    // proves which commit the content was imported from.
+    check(`${path} links its source at the pinned commit`, page.text.includes(`https://github.com/${repository}/blob/${commit}/`));
 
     const markdown = await get(`${path}.md`);
     check(`GET ${path}.md answers 200 as Markdown`, markdown.status === 200 && markdown.type.startsWith("text/markdown"), `${markdown.status} ${markdown.type}`);
@@ -102,7 +109,7 @@ for (const { repository } of pins) {
   } catch {
     results = undefined;
   }
-  check(`the search answers for "${product}"`, search.status === 200 && Array.isArray(results), String(search.status));
+  check(`the search finds "${product}"`, search.status === 200 && Array.isArray(results) && results.length > 0, `${search.status}, ${results?.length ?? "no"} results`);
 }
 
 console.log(failures === 0 ? "All checks passed." : `${failures} checks failed.`);

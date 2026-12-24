@@ -97,4 +97,4 @@ jobs:
 
       - name: Show the container log
         if: always()
-        run: docker logs docs
+        run: docker logs docs || echo "The container was not started."
