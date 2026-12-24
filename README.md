@@ -5,7 +5,7 @@ The documentation site for Knotum products and APIs, built with
 
 ## Quickstart
 
-With Node.js and pnpm installed, run the following commands from
+With Node.js 26 and pnpm installed, run the following commands from
 the repository root:
 
 ```sh
@@ -30,6 +30,18 @@ and the sidebar.
 
 See the [Fumadocs writing guide](https://fumadocs.dev/docs/next/markdown)
 to learn more about writing pages.
+
+## Checks
+
+Run the checks before you push. CI runs the same four commands on every
+pull request and on `main`.
+
+```sh
+pnpm lint
+pnpm types:check
+pnpm test
+pnpm build
+```
 
 ## Content
 
