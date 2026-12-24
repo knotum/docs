@@ -48,6 +48,7 @@ describe("productSlugFromRepository", () => {
     "knotum/sheet_smith",
     "knotum/docs.v2",
     "knotum/og",
+    "knotum/health",
     "knotum/a/b",
     "knotum/",
   ])("rejects %s", (repository) => {
@@ -258,6 +259,20 @@ describe("planPublication", () => {
     );
 
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects a folder that is listed twice", () => {
+    const result = planPublication(
+      manifest([
+        "index.md",
+        { folder: "guides", title: "Guides", pages: ["a.md"] },
+        { folder: "guides", title: "More guides", pages: ["b.md"] },
+      ]),
+      "sheetsmith",
+      publicFiles("index.md", "guides/a.md", "guides/b.md"),
+    );
+
+    expect(codes(result)).toEqual(["manifest/duplicate-folder"]);
   });
 
   it.each(["Sheetsmith", "og", "a--b", ""])(

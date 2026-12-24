@@ -1,5 +1,10 @@
-import { error, type Diagnostic } from "./diagnostics.ts";
-import { MANIFEST_PATH, PAGE_EXTENSION, PATH_SEGMENT_PATTERN } from "./policy.ts";
+import { error, quote, type Diagnostic } from "./diagnostics.ts";
+import {
+  MANIFEST_PATH,
+  MAX_MANIFEST_DEPTH,
+  PAGE_EXTENSION,
+  PATH_SEGMENT_PATTERN,
+} from "./policy.ts";
 
 /** A page listed by file name, optionally with a sidebar label override. */
 export interface ManifestPage {
@@ -60,7 +65,17 @@ export function parseManifest(
     data = JSON.parse(text);
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    report("manifest/invalid-json", `The manifest is not valid JSON: ${reason}`);
+    // Node names the position in some syntax errors only.
+    const position = /\(line (\d+) column (\d+)\)/.exec(reason);
+    diagnostics.push(
+      error(
+        "manifest/invalid-json",
+        `The manifest is not valid JSON: ${quote(reason, 200).slice(1, -1)}`,
+        position
+          ? { file, line: Number(position[1]), column: Number(position[2]) }
+          : { file },
+      ),
+    );
     return { ok: false, diagnostics };
   }
 
@@ -72,7 +87,7 @@ export function parseManifest(
   checkKeys(data, ["title", "description", "pages"], "manifest", report);
   const title = readText(data, "title", "manifest", report);
   const description = readText(data, "description", "manifest", report);
-  const entries = readEntries(data.pages, "pages", "folder", report);
+  const entries = readEntries(data.pages, "pages", "folder", report, 0);
 
   if (diagnostics.length > 0 || !title || !description || !entries) {
     return { ok: false, diagnostics };
@@ -89,6 +104,7 @@ function readEntries(
   location: string,
   container: Container,
   report: Report,
+  depth: number,
 ): ManifestEntry[] | undefined {
   if (!Array.isArray(value)) {
     report("manifest/invalid-type", `${location} must be an array of entries.`);
@@ -102,7 +118,13 @@ function readEntries(
 
   const entries: ManifestEntry[] = [];
   value.forEach((item: unknown, index) => {
-    const entry = readEntry(item, `${location}[${index}]`, container, report);
+    const entry = readEntry(
+      item,
+      `${location}[${index}]`,
+      container,
+      report,
+      depth,
+    );
     if (entry) entries.push(entry);
   });
 
@@ -114,6 +136,7 @@ function readEntry(
   location: string,
   container: Container,
   report: Report,
+  depth: number,
 ): ManifestEntry | undefined {
   if (typeof value === "string") {
     const file = readPageFile(value, location, report);
@@ -152,9 +175,9 @@ function readEntry(
     case "page":
       return readPageObject(value, location, report);
     case "group":
-      return readGroup(value, location, report);
+      return readGroup(value, location, report, depth);
     default:
-      return readFolder(value, location, report);
+      return readFolder(value, location, report, depth);
   }
 }
 
@@ -185,10 +208,17 @@ function readGroup(
   value: JsonObject,
   location: string,
   report: Report,
+  depth: number,
 ): ManifestGroup | undefined {
   checkKeys(value, ["group", "pages"], location, report);
   const label = readText(value, "group", location, report);
-  const entries = readEntries(value.pages, `${location}.pages`, "group", report);
+  const entries = readEntries(
+    value.pages,
+    `${location}.pages`,
+    "group",
+    report,
+    depth,
+  );
 
   if (!label || !entries) return undefined;
 
@@ -201,8 +231,17 @@ function readFolder(
   value: JsonObject,
   location: string,
   report: Report,
+  depth: number,
 ): ManifestFolder | undefined {
   checkKeys(value, ["folder", "title", "pages"], location, report);
+
+  if (depth >= MAX_MANIFEST_DEPTH) {
+    report(
+      "manifest/too-deep",
+      `${location} nests folders more than ${MAX_MANIFEST_DEPTH} levels deep.`,
+    );
+    return undefined;
+  }
 
   let folder: string | undefined;
   if (typeof value.folder !== "string") {
@@ -210,17 +249,17 @@ function readFolder(
   } else if (escapesCurrentFolder(value.folder)) {
     report(
       "manifest/outside-public-directory",
-      `${location}.folder "${value.folder}" must stay inside the public directory.`,
+      `${location}.folder ${quote(value.folder)} must stay inside the public directory.`,
     );
-  } else if (value.folder.includes("/") || value.folder.includes("\\")) {
+  } else if (/[\\/]/.test(value.folder) || value.folder === "") {
     report(
       "manifest/invalid-name",
-      `${location}.folder "${value.folder}" must name one subfolder. Nest folder entries for deeper paths.`,
+      `${location}.folder ${quote(value.folder)} must name one subfolder. Nest folder entries for deeper paths.`,
     );
   } else if (!PATH_SEGMENT_PATTERN.test(value.folder)) {
     report(
       "manifest/invalid-name",
-      `${location}.folder "${value.folder}" must use lowercase letters, digits, ".", "-" or "_".`,
+      `${location}.folder ${quote(value.folder)} ${NAME_RULE}`,
     );
   } else {
     folder = value.folder;
@@ -232,6 +271,7 @@ function readFolder(
     `${location}.pages`,
     "folder",
     report,
+    depth + 1,
   );
 
   if (!folder || !label || !entries) return undefined;
@@ -246,15 +286,15 @@ function readPageFile(
   if (escapesCurrentFolder(file)) {
     report(
       "manifest/outside-public-directory",
-      `${location} "${file}" must stay inside the public directory.`,
+      `${location} ${quote(file)} must stay inside the public directory.`,
     );
     return undefined;
   }
 
-  if (file.includes("/") || file.includes("\\")) {
+  if (/[\\/]/.test(file) || file === "") {
     report(
       "manifest/invalid-page",
-      `${location} "${file}" must name a file in the current folder. Use a folder entry for subdirectories.`,
+      `${location} ${quote(file)} must name a file in the current folder. Use a folder entry for subdirectories.`,
     );
     return undefined;
   }
@@ -262,30 +302,40 @@ function readPageFile(
   if (!file.endsWith(PAGE_EXTENSION)) {
     report(
       "manifest/invalid-page",
-      `${location} "${file}" must name a Markdown file ending in ${PAGE_EXTENSION}.`,
+      `${location} ${quote(file)} must name a Markdown file ending in ${PAGE_EXTENSION}.`,
     );
     return undefined;
   }
 
   const name = file.slice(0, -PAGE_EXTENSION.length);
   if (!PATH_SEGMENT_PATTERN.test(name)) {
-    report(
-      "manifest/invalid-name",
-      `${location} "${file}" must use lowercase letters, digits, ".", "-" or "_".`,
-    );
+    report("manifest/invalid-name", `${location} ${quote(file)} ${NAME_RULE}`);
     return undefined;
   }
 
   return file;
 }
 
-/** True for empty names, absolute paths and paths with `.` or `..` segments. */
+const NAME_RULE =
+  'must use lowercase letters, digits, ".", "-" or "_" and start and end with a letter or digit.';
+
+/** True for absolute paths and paths with `.` or `..` segments. */
 function escapesCurrentFolder(name: string): boolean {
   if (name.startsWith("/") || name.startsWith("\\")) return true;
   return name
     .split(/[\\/]/)
-    .some((segment) => segment === "" || segment === "." || segment === "..");
+    .some((segment) => segment === "." || segment === "..");
 }
+
+/**
+ * Characters that change how a label reads or where a line ends: control
+ * characters, line and paragraph separators and bidirectional controls.
+ */
+const UNSAFE_LABEL =
+  /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+/** Characters that render nothing, such as zero-width spaces. */
+const INVISIBLE = /[\s\u200b-\u200d\u2060\ufeff]/g;
 
 function readText(
   value: JsonObject,
@@ -300,10 +350,18 @@ function readText(
     return undefined;
   }
 
-  if (typeof text !== "string" || text.trim() === "") {
+  if (typeof text !== "string" || text.replace(INVISIBLE, "") === "") {
     report(
       "manifest/invalid-type",
       `${location}.${key} must be a non-empty string.`,
+    );
+    return undefined;
+  }
+
+  if (UNSAFE_LABEL.test(text) || !text.isWellFormed()) {
+    report(
+      "manifest/invalid-text",
+      `${location}.${key} must be one line of text without control characters.`,
     );
     return undefined;
   }
@@ -321,7 +379,7 @@ function checkKeys(
     if (!allowed.includes(key)) {
       report(
         "manifest/unknown-key",
-        `${location} has unknown key "${key}". Allowed keys: ${allowed.join(", ")}.`,
+        `${location} has unknown key ${quote(key)}. Allowed keys: ${allowed.join(", ")}.`,
       );
     }
   }

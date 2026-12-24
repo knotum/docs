@@ -25,7 +25,10 @@ export const PATH_SEGMENT_PATTERN = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
 export const PRODUCT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Top-level site routes that a product prefix must not shadow. */
-export const RESERVED_PRODUCT_SLUGS: readonly string[] = ["og"];
+export const RESERVED_PRODUCT_SLUGS: readonly string[] = ["og", "health"];
+
+/** Deepest nesting of folder entries in a manifest. */
+export const MAX_MANIFEST_DEPTH = 10;
 
 /** Platform endpoints that no page may claim. */
 export const RESERVED_URL_PATHS: readonly string[] = ["/api/search"];

@@ -267,3 +267,99 @@ describe("parseManifest", () => {
     expect(messages(result)).toContain("pages[1].pages[1].page must be a file name");
   });
 });
+
+describe("parseManifest with untrusted text", () => {
+  const withTitle = (title: string) =>
+    parseManifest(JSON.stringify({ title, description: "D", pages: ["index.md"] }));
+
+  it.each([
+    ["a line break", "Sheetsmith\n\n# Injected"],
+    ["a control character", "Bell\u0007"],
+    ["a bidirectional override", "abc\u202Edef"],
+    ["a line separator", "one\u2028two"],
+    ["a lone surrogate", "\ud800"],
+  ])("rejects a label with %s", (_name, title) => {
+    expect(codes(withTitle(title))).toEqual(["manifest/invalid-text"]);
+  });
+
+  it("rejects a label that renders nothing", () => {
+    expect(codes(withTitle("\u200b"))).toEqual(["manifest/invalid-type"]);
+  });
+
+  it("rejects unknown keys in group and folder entries", () => {
+    const result = parseManifest(
+      JSON.stringify({
+        title: "T",
+        description: "D",
+        pages: [
+          "index.md",
+          { group: "G", pages: ["a.md"], icon: "x" },
+          { folder: "f", title: "F", pages: ["b.md"], open: true },
+        ],
+      }),
+    );
+
+    expect(codes(result)).toEqual(["manifest/unknown-key", "manifest/unknown-key"]);
+  });
+
+  it("keeps a quoted value on one line and shortens it", () => {
+    const result = parseManifest(
+      JSON.stringify({
+        title: "T",
+        description: "D",
+        pages: ["x\n::error::injected.md", `${"a".repeat(500)}.txt`],
+      }),
+    );
+
+    expect(messages(result).split("\n")).toHaveLength(2);
+    expect(messages(result)).toContain('"x\\n::error::injected.md"');
+    expect(messages(result).length).toBeLessThan(500);
+  });
+
+  it.each([
+    ["-draft.md", "start and end with a letter or digit"],
+    ["a//b.md", "must name a file in the current folder"],
+    ["", "must name a file in the current folder"],
+  ])("explains what is wrong with the page %j", (page, text) => {
+    const result = parseManifest(
+      JSON.stringify({ title: "T", description: "D", pages: [page] }),
+    );
+
+    expect(messages(result)).toContain(text);
+  });
+
+  it("explains a folder name with a trailing slash", () => {
+    const result = parseManifest(
+      JSON.stringify({
+        title: "T",
+        description: "D",
+        pages: [{ folder: "guides/", title: "Guides", pages: ["a.md"] }],
+      }),
+    );
+
+    expect(messages(result)).toContain("must name one subfolder");
+  });
+
+  it("reports the position of a JSON syntax error when Node names it", () => {
+    const result = parseManifest('{\n  "title": "T",\n}');
+
+    expect(codes(result)).toEqual(["manifest/invalid-json"]);
+    expect(result.ok ? undefined : result.diagnostics[0]).toMatchObject({
+      line: 3,
+      column: 1,
+    });
+  });
+
+  it("limits how deep folders nest", () => {
+    let entry: unknown = "a.md";
+    for (let level = 0; level < 5000; level++) {
+      entry = { folder: "f", title: "F", pages: [entry] };
+    }
+
+    const result = parseManifest(
+      JSON.stringify({ title: "T", description: "D", pages: [entry] }),
+    );
+
+    expect(codes(result)).toEqual(["manifest/too-deep"]);
+  });
+});

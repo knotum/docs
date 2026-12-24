@@ -96,6 +96,7 @@ export function planPublication(
   const diagnostics: Diagnostic[] = [];
   const pages: PlannedPage[] = [];
   const claimed = new Map<string, PlannedPage>();
+  const folders = new Set<string>();
   const report = (code: string, message: string) =>
     diagnostics.push(error(code, message, { file: MANIFEST_PATH }));
 
@@ -148,6 +149,13 @@ export function planPublication(
               `${entry.location}: ${PUBLIC_DIRECTORY}/${ASSETS_FOLDER}/ is reserved for assets and cannot hold pages.`,
             );
           }
+          if (folders.has(path)) {
+            report(
+              "manifest/duplicate-folder",
+              `${entry.location} lists the folder ${path} a second time. List all of its pages in one folder entry.`,
+            );
+          }
+          folders.add(path);
 
           return {
             type: "folder",

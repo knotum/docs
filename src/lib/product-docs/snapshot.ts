@@ -16,9 +16,9 @@ export interface FileEntry {
 
 /**
  * `git` snapshots read committed objects and match `commit` exactly.
- * `working-tree` snapshots read files from disk and only claim `commit`.
+ * `memory` snapshots hold content a caller supplies and only claim `commit`.
  */
-export type SnapshotSource = "git" | "working-tree" | "memory";
+export type SnapshotSource = "git" | "memory";
 
 export interface RepositorySnapshot {
   /** Full commit SHA that the snapshot represents. */
@@ -90,6 +90,9 @@ export class MemorySnapshot implements RepositorySnapshot {
     }
 
     for (const [path, kind] of Object.entries(options.special ?? {})) {
+      if (this.#contents.has(path)) {
+        throw new Error(`${path} cannot be both a file and a ${kind}.`);
+      }
       entries.push({ path, kind, size: 0 });
     }
 

@@ -43,7 +43,10 @@ export function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some((diagnostic) => diagnostic.severity === "error");
 }
 
-/** Orders diagnostics by file and position so reports are stable. */
+/**
+ * Orders diagnostics by file and position so reports are stable. Findings
+ * at the same position keep the order in which they were reported.
+ */
 export function sortDiagnostics(
   diagnostics: readonly Diagnostic[],
 ): Diagnostic[] {
@@ -51,20 +54,42 @@ export function sortDiagnostics(
     (a, b) =>
       compareText(a.file ?? "", b.file ?? "") ||
       (a.line ?? 0) - (b.line ?? 0) ||
-      (a.column ?? 0) - (b.column ?? 0) ||
-      compareText(a.code, b.code) ||
-      compareText(a.message, b.message),
+      (a.column ?? 0) - (b.column ?? 0),
   );
 }
 
-/** Formats a diagnostic as `file:line:column severity code message`. */
+/**
+ * Formats a diagnostic as `file:line:column severity code message` on one
+ * line. Messages quote text from product repositories, and a line break
+ * there could start a line that a CI system reads as a command.
+ */
 export function formatDiagnostic(diagnostic: Diagnostic): string {
   const location = [diagnostic.file, diagnostic.line, diagnostic.column]
     .filter((part) => part !== undefined)
     .join(":");
   const prefix = location ? `${location} ` : "";
 
-  return `${prefix}${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`;
+  return singleLine(
+    `${prefix}${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`,
+  );
+}
+
+/**
+ * Quotes text from a product repository for a message: JSON-escaped and
+ * shortened, so it stays readable and on one line.
+ */
+export function quote(value: string, maxLength = 80): string {
+  const text =
+    value.length > maxLength ? `${value.slice(0, maxLength)}…` : value;
+  return singleLine(JSON.stringify(text));
+}
+
+/** Escapes control characters and line separators. */
+function singleLine(text: string): string {
+  return text.replace(
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 function compareText(a: string, b: string): number {
