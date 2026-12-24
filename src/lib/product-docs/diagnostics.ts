@@ -85,7 +85,7 @@ export function quote(value: string, maxLength = 80): string {
 }
 
 /** Escapes control characters and line separators. */
-function singleLine(text: string): string {
+export function singleLine(text: string): string {
   return text.replace(
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
