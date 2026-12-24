@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDiagnostic } from "@/lib/product-docs/diagnostics";
 import {
   encodeUrlPart,
   githubUrl,
@@ -29,6 +30,7 @@ const entries: FileEntry[] = [
     "docs/public/assets/manual.pdf",
     "docs/dev/architecture.md",
     "docs/My Guide (draft).md",
+    "docs/a&copy;b.md",
     "README.md",
     "schema/config.v1.json",
   ].map((path): FileEntry => ({ path, kind: "file", size: 10 })),
@@ -143,11 +145,11 @@ describe("resolvePageLinks", () => {
     );
 
     expect(result.diagnostics[0]?.message).toBe(
-      '"www.knotum.io" becomes an http link automatically. Write https://www.knotum.io instead.',
+      'The bare address becomes the link "http://www.knotum.io". Write "https://www.knotum.io" instead.',
     );
   });
 
-  it("skips definitions that nothing references", async () => {
+  it("rejects definitions that nothing references", async () => {
     const result = await resolvePageLinks(
       INDEX,
       [{ ...occurrence("assets/plot.png"), kind: "definition", uses: [] }],
@@ -156,7 +158,7 @@ describe("resolvePageLinks", () => {
 
     expect(result.links).toEqual([]);
     expect(result.diagnostics.map((d) => `${d.severity}:${d.code}`)).toEqual([
-      "warning:link/unused-definition",
+      "error:link/unused-definition",
     ]);
   });
 
@@ -357,5 +359,93 @@ describe("URL encoding", () => {
     expect(githubUrl("knotum/sheetsmith", COMMIT, "docs/a b.md", "c d")).toBe(
       `${blob}/docs/a%20b.md#c%20d`,
     );
+  });
+});
+
+describe("links after review", () => {
+  it("encodes & so a file name cannot turn into a character reference", async () => {
+    const { target } = await resolve("../a&copy;b.md");
+
+    expect(target).toMatchObject({
+      kind: "repository",
+      url: `${blob}/docs/a%26copy;b.md`,
+    });
+    expect(encodeUrlPart("x&sol;..&sol;evil.md")).toBe("x%26sol;..%26sol;evil.md");
+  });
+
+  it("encodes asset URLs", () => {
+    expect(resolveAssetUrl(PRODUCT, "assets/a b#c(1).png")).toBe(
+      "/sheetsmith/assets/a%20b%23c%281%29.png",
+    );
+  });
+
+  it("encodes invisible characters and keeps letters readable", () => {
+    expect(encodeUrlPart("ü\u200b\u202e\u2028")).toBe("ü%E2%80%8B%E2%80%AE%E2%80%A8");
+  });
+
+  it("rejects a reference-style image that points to a page", async () => {
+    const analysis = analyzePage("# T\n\n![b][m]\n\n[m]: text-math.md\n", INDEX);
+    const result = await resolvePageLinks(INDEX, analysis.links, context);
+
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["link/image-not-asset"]);
+  });
+
+  it("reports a Markdown target that cannot be read", async () => {
+    const result = await resolve("../link.md#section");
+
+    expect(result.code).toBe("link/unverifiable-anchor");
+  });
+
+  it("reports a Markdown file whose anchors cannot be collected", async () => {
+    const result = await resolvePageLinks(INDEX, [occurrence("draft.md#draft")], {
+      ...context,
+      markdownAnchors: async () => {
+        throw new Error("unreadable");
+      },
+    });
+
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["link/unverifiable-anchor"]);
+  });
+
+  it.each(["JavaScript:alert(1)", "DATA:text/html,x", "HTTP://example.com"])(
+    "rejects the scheme of %s in any case",
+    async (url) => {
+      expect((await resolve(url)).code).toMatch(
+        /^link\/(unsupported-scheme|insecure-url)$/,
+      );
+    },
+  );
+
+  it.each([
+    ["\\text-math.md", "link/absolute-path"],
+    ["guides\\index.md", "link/invalid-url"],
+    ["guides%5Cindex.md", "link/invalid-url"],
+  ])("rejects the backslash in %s", async (url, code) => {
+    expect((await resolve(url)).code).toBe(code);
+  });
+
+  it.each([
+    ["guides%2Findex.md", 'percent-encoded "/"'],
+    ["text-math.md/", "is a file. Remove the trailing"],
+    ["missing/", "does not exist at commit 0123456"],
+    ["guides/", "resolves to the directory docs/public/guides"],
+  ])("names the real problem of %s", async (url, text) => {
+    expect((await resolve(url)).message).toContain(text);
+  });
+
+  it.each(["#L0", "#L20-L10", "#L3-L0"])(
+    "rejects the line anchor %s",
+    async (fragment) => {
+      const result = await resolve(`../../schema/config.v1.json${fragment}`);
+
+      expect(result.code).toBe("link/unverifiable-anchor");
+    },
+  );
+
+  it("prints a finding about a destination with a line break on one line", async () => {
+    const result = await resolve("missing\n::error::x.md");
+
+    expect(result.message).toContain('"missing\\n::error::x.md"');
+    expect(formatDiagnostic(result.diagnostic!)).not.toContain("\n");
   });
 });

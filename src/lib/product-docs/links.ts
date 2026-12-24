@@ -1,7 +1,10 @@
-import { error, warning, type Diagnostic } from "./diagnostics.ts";
+import { error, quote, type Diagnostic } from "./diagnostics.ts";
 import type { LinkOccurrence } from "./markdown.ts";
 import { ASSETS_DIRECTORY, PAGE_EXTENSION } from "./policy.ts";
+import { encodeUrlPart } from "./resolve-url.ts";
 import type { FileIndex } from "./snapshot.ts";
+
+export { encodeUrlPart };
 
 /** Where a link points after resolution at the pinned commit. */
 export type LinkTarget =
@@ -53,7 +56,16 @@ export interface PageLinks {
 }
 
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
-const GITHUB_LINE_ANCHOR = /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/;
+const GITHUB_LINE_ANCHOR = /^L(\d+)(?:C\d+)?(?:-L(\d+)(?:C\d+)?)?$/;
+
+/** True for `#L10` or `#L10-L20`: lines count from one and ranges go down the file. */
+function isLineAnchor(fragment: string): boolean {
+  const match = GITHUB_LINE_ANCHOR.exec(fragment);
+  if (!match) return false;
+  const first = Number(match[1]);
+  const last = match[2] === undefined ? first : Number(match[2]);
+  return first >= 1 && last >= first;
+}
 
 /**
  * Resolves the links of one listed page against the repository at the
@@ -71,11 +83,12 @@ export async function resolvePageLinks(
 
   for (const occurrence of occurrences) {
     if (occurrence.uses.length === 0) {
-      // Renders nothing, so it is neither checked, rewritten nor published.
+      // The line would ship unchecked in the Markdown outputs, where a
+      // reader that joins pages could still turn it into a link.
       diagnostics.push(
-        warning(
+        error(
           "link/unused-definition",
-          `The link definition for "${occurrence.url}" is never referenced, so it is not checked or published.`,
+          `The link definition for ${quote(occurrence.url)} is never referenced. Remove it, or use an HTML comment for a note.`,
           { file: sourcePath, line: occurrence.line, column: occurrence.column },
         ),
       );
@@ -111,7 +124,7 @@ async function resolveLink(
 ): Promise<Resolution> {
   const { url } = occurrence;
   const isImage = occurrence.uses.includes("image");
-  const written = `"${url}"`;
+  const written = quote(url);
 
   if (url.trim() === "") {
     return fail("link/empty-destination", "The link has no destination.");
@@ -175,6 +188,12 @@ async function resolveLink(
   const fragment =
     rawFragment === undefined ? undefined : decodeFragment(rawFragment);
   const target = resolvePath(sourcePath, pathPart);
+  if (target === "separator") {
+    return fail(
+      "link/invalid-url",
+      `${written} has a percent-encoded "/" or "\\". Write folder separators as "/".`,
+    );
+  }
   if (target === undefined || (rawFragment !== undefined && fragment === undefined)) {
     return fail("link/invalid-url", `${written} has an invalid percent-encoding.`);
   }
@@ -189,10 +208,19 @@ async function resolveLink(
   const short = context.commit.slice(0, 7);
   const entry = context.files.get(target.path);
 
-  if (target.directory || (!entry && context.files.isDirectory(target.path))) {
+  if (!entry && context.files.isDirectory(target.path)) {
     return fail(
       "link/directory",
       `${written} resolves to the directory ${target.path || "/"}. Link to a file instead.`,
+    );
+  }
+
+  if (target.directory) {
+    return fail(
+      "link/directory",
+      entry
+        ? `${written} ends in "/", but ${target.path} is a file. Remove the trailing "/".`
+        : `${written} names a directory, and ${target.path || "/"} does not exist at commit ${short}. Link to a file instead.`,
     );
   }
 
@@ -268,14 +296,14 @@ function resolveAbsolute(
   isImage: boolean,
   literal: boolean,
 ): Resolution {
-  const written = `"${url}"`;
+  const written = quote(url);
 
   if (scheme === "http") {
     const text = url.replace(/^http:\/\//i, "");
     return fail(
       "link/insecure-url",
       literal
-        ? `"${text}" becomes an http link automatically. Write https://${text} instead.`
+        ? `The bare address becomes the link ${written}. Write ${quote(`https://${text}`)} instead.`
         : `${written} uses http. Link to the https:// URL instead.`,
     );
   }
@@ -283,7 +311,7 @@ function resolveAbsolute(
   if (scheme !== "https" && scheme !== "mailto") {
     return fail(
       "link/unsupported-scheme",
-      `${written} uses the unsupported scheme "${scheme}:". Use https:// URLs or relative paths.`,
+      `${written} uses the unsupported scheme ${quote(`${scheme}:`, 20)}. Use https:// URLs or relative paths.`,
     );
   }
 
@@ -309,11 +337,12 @@ async function checkRepositoryFragment(
   context: LinkContext,
 ): Promise<{ code: string; message: string } | undefined> {
   if (!path.endsWith(PAGE_EXTENSION) || kind !== "file") {
-    return GITHUB_LINE_ANCHOR.test(fragment)
+    // The line numbers themselves are not compared with the file.
+    return isLineAnchor(fragment)
       ? undefined
       : {
           code: "link/unverifiable-anchor",
-          message: `adds the fragment "#${fragment}" to ${path}. Only Markdown headings and GitHub line anchors such as #L10 can be checked.`,
+          message: `adds the fragment ${quote(`#${fragment}`)} to ${path}. Only Markdown headings and GitHub line anchors such as #L10 or #L10-L20 can be checked.`,
         };
   }
 
@@ -344,12 +373,13 @@ interface ResolvedPath {
 
 /**
  * Resolves a percent-encoded relative path against the directory of
- * `sourcePath`. Returns `undefined` for invalid percent-encoding.
+ * `sourcePath`. Returns `undefined` for invalid percent-encoding and
+ * `"separator"` for a percent-encoded folder separator.
  */
 function resolvePath(
   sourcePath: string,
   rawPath: string,
-): ResolvedPath | undefined {
+): ResolvedPath | "separator" | undefined {
   const segments = sourcePath.split("/").slice(0, -1);
   const written = rawPath.split("/");
   let escapes = false;
@@ -357,6 +387,8 @@ function resolvePath(
   for (const raw of written) {
     const segment = decodeSegment(raw);
     if (segment === undefined) return undefined;
+    // An encoded separator would let one segment address another directory.
+    if (/[\\/]/.test(segment)) return "separator";
 
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
@@ -376,9 +408,7 @@ function resolvePath(
 
 function decodeSegment(raw: string): string | undefined {
   try {
-    const segment = decodeURIComponent(raw);
-    // An encoded separator would let one segment address another directory.
-    return segment.includes("/") || segment.includes("\\") ? undefined : segment;
+    return decodeURIComponent(raw);
   } catch {
     return undefined;
   }
@@ -402,26 +432,6 @@ export function githubUrl(
   const encodedPath = path.split("/").map(encodeUrlPart).join("/");
   const suffix = fragment === undefined ? "" : `#${encodeUrlPart(fragment)}`;
   return `https://github.com/${repository}/blob/${commit}/${encodedPath}${suffix}`;
-}
-
-/**
- * Percent-encodes characters that are unsafe in a URL path segment or
- * fragment, or in a Markdown link destination. Non-ASCII letters stay
- * readable; spaces, parentheses and brackets are encoded.
- */
-export function encodeUrlPart(value: string): string {
-  let encoded = "";
-  for (const char of value) {
-    encoded +=
-      /^[A-Za-z0-9\-._~!$&'*+,;=:@]$/.test(char) ||
-      ((char.codePointAt(0) ?? 0) > 0x7f && !/\s/u.test(char))
-        ? char
-        : encodeURIComponent(char).replace(
-            /[!'()*]/g,
-            (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-          );
-  }
-  return encoded;
 }
 
 /**
