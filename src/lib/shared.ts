@@ -1,7 +1,8 @@
 import { createGetUrl } from "fumadocs-core/source";
+import { SITE_NAME, SITE_ORIGIN } from "./product-docs/site-url";
 
-export const appName = "Knotum Docs";
-export const appUrl = "https://docs.knotum.io";
+export const appName = SITE_NAME;
+export const appUrl = SITE_ORIGIN;
 export const docsRoute = "";
 export const docsImageRoute = "/og/docs";
 

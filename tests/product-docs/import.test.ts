@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -375,6 +375,88 @@ describe("product-docs import", () => {
     expect(result.stdout).toContain("knotum/other");
   });
 
+  it("generates the site files, and only validates with --check", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    const source = ["--source", `knotum/gadgets=${gadgets.directory}`];
+
+    const checked = await run(root, ["--check", ...source]);
+    expect(checked.code).toBe(0);
+    expect(checked.stdout).not.toContain("Generated");
+    expect(await readdir(root)).toEqual([".cache", "product-docs.json"]);
+
+    const written = await run(root, source);
+    expect(written.stdout).toContain("Generated 19 files.");
+    expect(await readFile(join(root, "content/export/gadgets/llms.txt"), "utf8")).toContain(
+      "- [Assembly](https://docs.knotum.io/gadgets/assembly)",
+    );
+    expect(await readdir(join(root, "public/gadgets/assets"))).toEqual([
+      "diagram.png",
+      "example.yaml",
+      "manual.pdf",
+    ]);
+  });
+
+  it("keeps the generated files of the last valid import when an import fails", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    await run(root, ["--source", `knotum/gadgets=${gadgets.directory}`]);
+    const before = await readFile(join(root, "content/docs/gadgets/index.md"), "utf8");
+
+    await writeFile(
+      join(root, "product-docs.json"),
+      JSON.stringify({ products: [{ repository: "knotum/broken", commit: broken.head }] }),
+    );
+    const failed = await run(root, ["--source", `knotum/broken=${broken.directory}`]);
+
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).not.toContain("Generated");
+    expect(await readFile(join(root, "content/docs/gadgets/index.md"), "utf8")).toBe(before);
+    expect(await readdir(join(root, "content/docs"))).toEqual(["gadgets"]);
+  });
+
+  it("fails for pages that full texts cannot join, names the product and writes nothing", async () => {
+    const { directory } = await fixtureRepository("gadgets");
+    scratch.push(directory);
+    const pages = join(directory, "docs", "public");
+    for (const [page, target] of [
+      ["assembly.md", "wiring.md"],
+      ["wiring.md", "assembly.md"],
+    ] as const) {
+      const text = await readFile(join(pages, page), "utf8");
+      await writeFile(join(pages, page), `${text}\nSee the [other guide].\n\n[other guide]: ${target}\n`);
+    }
+    git(directory, "commit", "--quiet", "--all", "--message=Labels");
+    const head = git(directory, "rev-parse", "HEAD");
+    const root = await site([{ repository: "knotum/gadgets", commit: head }]);
+    const source = ["--source", `knotum/gadgets=${directory}`];
+
+    const failed = await run(root, source);
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).toContain(`knotum/gadgets at ${head.slice(0, 12)}:\n  docs/public/wiring.md:`);
+    expect(failed.stdout).toContain("export/ambiguous-label");
+    expect(failed.stdout).toContain("Import failed: 1 error, ");
+    expect(failed.stdout).not.toContain("Generated");
+    expect(await readdir(root)).toEqual([".cache", "product-docs.json"]);
+
+    const report = JSON.parse((await run(root, ["--json", ...source])).stdout);
+    expect(report.findings.at(-1)).toMatchObject({
+      repository: "knotum/gadgets",
+      commit: head,
+      diagnostics: [{ code: "export/ambiguous-label" }],
+    });
+
+    // The product's own check finds it before a release.
+    let stdout = "";
+    const code = await main(["validate", directory], {
+      stdout: (text) => (stdout += text),
+      stderr: () => {},
+      cwd: directory,
+      root: directory,
+    });
+    expect(code).toBe(1);
+    expect(stdout).toContain("export/ambiguous-label");
+    expect(stdout).toContain("Invalid: knotum/gadgets");
+  });
+
   it("exits with 2 for a source that is not a pair", async () => {
     const result = await run(await site([]), ["--source", "knotum/gadgets"]);
 
@@ -385,7 +467,10 @@ describe("product-docs import", () => {
   it("reports that no products are pinned", async () => {
     const result = await run(await site([]), []);
 
-    expect(result).toMatchObject({ code: 0, stdout: "No products are pinned.\n" });
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: "No products are pinned.\nGenerated 2 files.\n",
+    });
   });
 });
 

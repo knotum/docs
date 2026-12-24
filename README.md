@@ -13,23 +13,22 @@ pnpm install
 pnpm dev
 ```
 
+`pnpm dev` first imports the pinned product documentation, which needs Git
+and access to github.com the first time.
+
 Open [localhost:3000](http://localhost:3000).
-You should see the documentation home page.
+You should see the documentation home page with one card per product.
 
 ## Edit a page
 
-Open [content/docs/sheetsmith/index.md](content/docs/sheetsmith/index.md) and change
-the title in the frontmatter:
+The pages are not in this repository. Each product keeps its guides in
+`docs/public/` of its own repository, and the import generates this site's
+pages, navigation, search index, Markdown and AI exports from the pinned
+commit. The generated files in `content/` and `public/*/assets/` are ignored
+by Git and replaced by every import, so do not edit them.
 
-```yaml
-title: My first documentation page
-```
-
-Save the file and check the updated title in both the page heading
-and the sidebar.
-
-See the [Fumadocs writing guide](https://fumadocs.dev/docs/next/markdown)
-to learn more about writing pages.
+To change a page, edit it in the product repository. To see the change here
+before it is released, [build with a local commit](#build-with-a-local-commit).
 
 ## Checks
 
@@ -46,7 +45,9 @@ pnpm build
 ## Content
 
 Each product repository is the source of truth for its user documentation.
-Shared pages and site configuration belong in this repository.
+Site configuration belongs in this repository.
+[The specification](docs/specs/product-documentation.md) describes what a
+product repository provides and how the site publishes it.
 
 ## Pin a product
 
@@ -65,14 +66,17 @@ version once the product has published a release:
 }
 ```
 
-`pnpm build` first fetches each pinned commit from GitHub and validates its
-documentation. A commit that cannot be fetched or any error in the
-documentation fails the build. Warnings are printed and do not fail it. Run
-that step alone with:
+`pnpm build` and `pnpm dev` first fetch each pinned commit from GitHub,
+validate its documentation and generate the site's files from it. A commit
+that cannot be fetched or any error in the documentation fails the build,
+and the files of the last valid import stay as they are. Warnings are
+printed and do not fail it. Run that step alone with:
 
 ```sh
 pnpm product-docs import
 ```
+
+Add `--check` to validate without writing anything.
 
 To publish other documentation, change the commit in a pull request. To
 return to an earlier state, revert that change.
@@ -87,8 +91,10 @@ To try a commit that is not pushed, commit it in a local clone, set its SHA
 in `product-docs.json` and name the clone as the source:
 
 ```sh
-PRODUCT_DOCS_SOURCES=knotum/sheetsmith=../sheetsmith pnpm build
+PRODUCT_DOCS_SOURCES=knotum/sheetsmith=../sheetsmith pnpm dev
 ```
+
+`pnpm build` takes the same variable.
 
 Do not commit that pin: CI and the deployment fetch from GitHub. Commits
 from a local source are cached apart from those from GitHub, so a build

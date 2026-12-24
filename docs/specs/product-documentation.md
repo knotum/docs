@@ -164,6 +164,10 @@ the link unambiguous when multiple pages share a heading in a full-text export.
 Use absolute published asset URLs for images and downloads. Keep pinned
 GitHub links and external HTTPS links intact.
 
+Reference-style links keep their labels. Reject an import in which two pages
+define the same label with different destinations, because a reader of a
+full-text export follows the first definition for both pages.
+
 Apply these rules to all product and site exports.
 
 - `/llms.txt` links to product indexes such as

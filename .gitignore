@@ -8,6 +8,10 @@ next-env.d.ts
 # fetched product repositories
 /.cache/
 
+# generated from the pinned product documentation
+/content/
+/public/*/assets/
+
 # test & build
 /coverage
 /.next/
