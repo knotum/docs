@@ -100,6 +100,43 @@ Do not commit that pin: CI and the deployment fetch from GitHub. Commits
 from a local source are cached apart from those from GitHub, so a build
 without the source fails for a commit that GitHub does not have.
 
+## Run the container image
+
+The deployment builds the [Dockerfile](Dockerfile) and runs the image. The
+image build imports the pinned documentation, so it needs access to
+github.com and fails when the import fails.
+
+```sh
+docker build --tag knotum-docs .
+docker run --rm --publish 3000:3000 knotum-docs
+```
+
+The server listens on port 3000. `GET /health` answers with `status` and, for
+each product, its `repository`, `commit` and `version`:
+
+```json
+{
+  "status": "ok",
+  "products": [
+    {
+      "repository": "knotum/sheetsmith",
+      "commit": "<full commit SHA>",
+      "version": null
+    }
+  ]
+}
+```
+
+`version` is `null` until the product has published a release. To check that
+a running site serves what `product-docs.json` pins, including every page
+and export, run:
+
+```sh
+node scripts/check-site.mjs http://localhost:3000
+```
+
+CI builds the image and runs this check on every pull request.
+
 ## Check a product's documentation
 
 `src/lib/product-docs/` validates product documentation against
