@@ -30,6 +30,7 @@ async function cli(...argv: string[]) {
     stdout: (text) => (stdout += text),
     stderr: (text) => (stderr += text),
     cwd: gadgets.directory,
+    root: gadgets.directory,
   });
   return { code, stdout, stderr };
 }
@@ -89,6 +90,7 @@ describe("product-docs CLI", () => {
         stdout: () => {},
         stderr: () => {},
         cwd: directory,
+        root: directory,
       });
       expect(result).toBe(0);
     } finally {
@@ -106,7 +108,7 @@ describe("product-docs CLI", () => {
     const result = await cli("--help");
 
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("Usage: pnpm product-docs validate <repository> [options]");
+    expect(result.stdout).toContain("Usage: pnpm product-docs <command> [options]");
   });
 
   it.each([
@@ -115,6 +117,9 @@ describe("product-docs CLI", () => {
     [["validate"], "Missing repository directory."],
     [["validate", ".", "extra"], "Unexpected arguments: extra"],
     [["validate", ".", "--force"], "Unknown option '--force'"],
+    [["validate", ".", "--source", "knotum/gadgets=."], "--source belongs to the import command."],
+    [["import", "extra"], "Unexpected arguments: extra"],
+    [["import", "--commit", "HEAD"], "--commit and --repository belong to the validate command."],
   ])("rejects the arguments %j with exit status 2", async (argv, message) => {
     const result = await cli(...argv);
 

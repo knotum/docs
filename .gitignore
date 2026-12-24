@@ -5,6 +5,9 @@
 .source
 next-env.d.ts
 
+# fetched product repositories
+/.cache/
+
 # test & build
 /coverage
 /.next/

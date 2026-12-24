@@ -1,0 +1,8 @@
+{
+  "products": [
+    {
+      "repository": "knotum/sheetsmith",
+      "commit": "b7e40dcffc95266d26f7f246e0429badcf738ca4"
+    }
+  ]
+}

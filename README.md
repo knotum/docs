@@ -48,6 +48,52 @@ pnpm build
 Each product repository is the source of truth for its user documentation.
 Shared pages and site configuration belong in this repository.
 
+## Pin a product
+
+[product-docs.json](product-docs.json) pins one commit per product, plus its
+version once the product has published a release:
+
+```json
+{
+  "products": [
+    {
+      "repository": "knotum/sheetsmith",
+      "commit": "<full commit SHA>",
+      "version": "0.1.0"
+    }
+  ]
+}
+```
+
+`pnpm build` first fetches each pinned commit from GitHub and validates its
+documentation. A commit that cannot be fetched or any error in the
+documentation fails the build. Warnings are printed and do not fail it. Run
+that step alone with:
+
+```sh
+pnpm product-docs import
+```
+
+To publish other documentation, change the commit in a pull request. To
+return to an earlier state, revert that change.
+
+Fetched commits are cached in `.cache/product-docs/`, which Git ignores, and
+a commit in the cache is not fetched again. The cache only saves time, so
+delete it whenever you like.
+
+### Build with a local commit
+
+To try a commit that is not pushed, commit it in a local clone, set its SHA
+in `product-docs.json` and name the clone as the source:
+
+```sh
+PRODUCT_DOCS_SOURCES=knotum/sheetsmith=../sheetsmith pnpm build
+```
+
+Do not commit that pin: CI and the deployment fetch from GitHub. Commits
+from a local source are cached apart from those from GitHub, so a build
+without the source fails for a commit that GitHub does not have.
+
 ## Check a product's documentation
 
 `src/lib/product-docs/` validates product documentation against
