@@ -117,7 +117,7 @@ describe("product-docs CLI", () => {
     [["validate"], "Missing repository directory."],
     [["validate", ".", "extra"], "Unexpected arguments: extra"],
     [["validate", ".", "--force"], "Unknown option '--force'"],
-    [["validate", ".", "--source", "knotum/gadgets=."], "--source belongs to the import command."],
+    [["validate", ".", "--source", "knotum/gadgets=."], "--source and --check belong to the import command."],
     [["import", "extra"], "Unexpected arguments: extra"],
     [["import", "--commit", "HEAD"], "--commit and --repository belong to the validate command."],
   ])("rejects the arguments %j with exit status 2", async (argv, message) => {

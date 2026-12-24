@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -375,6 +375,44 @@ describe("product-docs import", () => {
     expect(result.stdout).toContain("knotum/other");
   });
 
+  it("generates the site files, and only validates with --check", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    const source = ["--source", `knotum/gadgets=${gadgets.directory}`];
+
+    const checked = await run(root, ["--check", ...source]);
+    expect(checked.code).toBe(0);
+    expect(checked.stdout).not.toContain("Generated");
+    expect(await readdir(root)).toEqual([".cache", "product-docs.json"]);
+
+    const written = await run(root, source);
+    expect(written.stdout).toContain("Generated 19 files.");
+    expect(await readFile(join(root, "content/export/gadgets/llms.txt"), "utf8")).toContain(
+      "- [Assembly](https://docs.knotum.io/gadgets/assembly)",
+    );
+    expect(await readdir(join(root, "public/gadgets/assets"))).toEqual([
+      "diagram.png",
+      "example.yaml",
+      "manual.pdf",
+    ]);
+  });
+
+  it("keeps the generated files of the last valid import when an import fails", async () => {
+    const root = await site([{ repository: "knotum/gadgets", commit: gadgets.head }]);
+    await run(root, ["--source", `knotum/gadgets=${gadgets.directory}`]);
+    const before = await readFile(join(root, "content/docs/gadgets/index.md"), "utf8");
+
+    await writeFile(
+      join(root, "product-docs.json"),
+      JSON.stringify({ products: [{ repository: "knotum/broken", commit: broken.head }] }),
+    );
+    const failed = await run(root, ["--source", `knotum/broken=${broken.directory}`]);
+
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).not.toContain("Generated");
+    expect(await readFile(join(root, "content/docs/gadgets/index.md"), "utf8")).toBe(before);
+    expect(await readdir(join(root, "content/docs"))).toEqual(["gadgets"]);
+  });
+
   it("exits with 2 for a source that is not a pair", async () => {
     const result = await run(await site([]), ["--source", "knotum/gadgets"]);
 
@@ -385,7 +423,10 @@ describe("product-docs import", () => {
   it("reports that no products are pinned", async () => {
     const result = await run(await site([]), []);
 
-    expect(result).toMatchObject({ code: 0, stdout: "No products are pinned.\n" });
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: "No products are pinned.\nGenerated 2 files.\n",
+    });
   });
 });
 

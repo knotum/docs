@@ -53,6 +53,8 @@ export interface LinkOccurrence {
   readonly column: number;
   /** Where the destination text sits in the source; absent for autolinks. */
   readonly range?: SourceRange;
+  /** Normalised label of a definition, which its references match. */
+  readonly label?: string;
 }
 
 export interface PageAnalysis {
@@ -212,21 +214,48 @@ function parse(text: string): {
 }
 
 function collectHeadings(tree: Root): PageHeading[] {
+  return headingAnchors(tree).map(({ node, id }) => ({
+    depth: node.depth,
+    text: headingText(node),
+    id,
+    line: node.position?.start.line ?? 0,
+  }));
+}
+
+/**
+ * Pairs every heading of a parsed page with its anchor id, in document
+ * order. The site assigns exactly these ids when it renders a page, so an
+ * anchor that validation accepts exists on the published page.
+ */
+export function headingAnchors(
+  tree: Root,
+): { node: HeadingNode; id: string }[] {
   const slugger = new GithubSlugger();
-  const headings: PageHeading[] = [];
+  const anchors: { node: HeadingNode; id: string }[] = [];
 
-  walk(tree, (node) => {
-    if (node.type !== "heading") return;
-    headings.push({
-      depth: node.depth,
-      text: headingText(node),
-      // Like GitHub and Fumadocs: raw text, no image alt, whitespace kept.
-      id: slugger.slug(toString(node, { includeImageAlt: false })),
-      line: node.position?.start.line ?? 0,
-    });
-  });
+  const visit = (node: Nodes): void => {
+    if (node.type === "heading") {
+      // Like GitHub: raw text, no image alt, whitespace kept.
+      const text = toString(node, { includeImageAlt: false });
+      anchors.push({ node, id: slugger.slug(text) });
+      return;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
 
-  return headings;
+  return anchors;
+}
+
+/**
+ * Returns the H1 that opens a page. Only HTML comments and link
+ * definitions may come before it.
+ */
+export function titleHeading(tree: Root): HeadingNode | undefined {
+  const first = tree.children.find(
+    (node) => node.type !== "definition" && !isCommentOnly(node),
+  );
+  return first?.type === "heading" && first.depth === 1 ? first : undefined;
 }
 
 function readTitle(
@@ -314,7 +343,13 @@ function toOccurrence(
   if (node.type === "definition") {
     // An unused definition renders nothing, so it has no uses.
     const uses = [...(referenceUses.get(node.identifier) ?? [])].sort();
-    return { kind: "definition", url: node.url, uses, ...at };
+    return {
+      kind: "definition",
+      url: node.url,
+      uses,
+      ...at,
+      label: node.identifier,
+    };
   }
 
   const uses: LinkUse[] = [node.type === "image" ? "image" : "link"];

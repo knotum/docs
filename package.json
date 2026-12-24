@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node src/lib/product-docs/cli.ts import && next build",
-    "dev": "next dev",
+    "dev": "node src/lib/product-docs/cli.ts import && next dev",
     "start": "next start",
     "types:check": "next typegen && tsc --noEmit",
     "lint": "eslint",
@@ -29,7 +29,8 @@
     "micromark-extension-gfm": "^3.0.0",
     "next": "16.5.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

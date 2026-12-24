@@ -3,16 +3,20 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatDiagnostic, singleLine, type Diagnostic } from "./diagnostics.ts";
 import { GitSnapshot, githubRepositoryOf, workTreeProblem } from "./git-snapshot.ts";
+import { generateSite, writeSite } from "./generate.ts";
 import { importProducts, type ImportResult } from "./import.ts";
 import { validateRelease, type ValidationResult } from "./importer.ts";
 import { productSlugFromRepository } from "./navigation.ts";
+import { SITE_NAME, SITE_ORIGIN } from "./site-url.ts";
 import type { RepositorySnapshot } from "./snapshot.ts";
 
 const USAGE = `Usage: pnpm product-docs <command> [options]
 
 Commands:
-  import                 Fetch every product pinned in product-docs.json and
-                         validate its documentation. The build runs this first.
+  import                 Fetch every product pinned in product-docs.json,
+                         validate its documentation and generate the pages,
+                         navigation, exports and assets of the site. The
+                         build runs this first.
   validate <repository>  Validate the documentation of a local Git repository
                          at one commit. It reads committed files only.
 
@@ -22,6 +26,7 @@ Options for import:
                                 pushed. Repeatable. The environment variable
                                 PRODUCT_DOCS_SOURCES takes the same pairs,
                                 separated by commas.
+  --check                       Validate only and write nothing.
 
 Options for validate:
   --commit <rev>             Commit to validate (default: HEAD).
@@ -67,12 +72,30 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         [...(io.sources ? io.sources.split(",") : []), ...args.sources],
         io.cwd,
       );
-      const result = await importProducts({ root: io.root, sources });
+      let result = await importProducts({ root: io.root, sources });
+      let written: number | undefined;
+
+      if (result.ok) {
+        const site = generateSite(result.products, {
+          name: SITE_NAME,
+          origin: SITE_ORIGIN,
+        });
+        if (!site.ok) {
+          result = {
+            ok: false,
+            findings: [...result.findings, { diagnostics: site.diagnostics }],
+          };
+        } else if (!args.check) {
+          await writeSite(site.files, io.root);
+          written = site.files.size;
+        }
+      }
 
       io.stdout(
         args.json
           ? `${JSON.stringify(importJsonReport(result), null, 2)}\n`
-          : importTextReport(result),
+          : importTextReport(result) +
+              (written === undefined ? "" : `Generated ${plural(written, "file")}.\n`),
       );
       return result.ok ? 0 : 1;
     }
@@ -121,6 +144,7 @@ function parseCli(argv: readonly string[]) {
       commit: { type: "string" },
       repository: { type: "string" },
       source: { type: "string", multiple: true, default: [] },
+      check: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -143,6 +167,7 @@ function parseCli(argv: readonly string[]) {
       help: false,
       command: "import",
       sources: values.source,
+      check: values.check,
       json: values.json,
     } as const;
   }
@@ -156,8 +181,8 @@ function parseCli(argv: readonly string[]) {
   if (rest.length > 0) {
     throw new UsageError(`Unexpected arguments: ${rest.join(" ")}`);
   }
-  if (values.source.length > 0) {
-    throw new UsageError("--source belongs to the import command.");
+  if (values.source.length > 0 || values.check) {
+    throw new UsageError("--source and --check belong to the import command.");
   }
 
   return {

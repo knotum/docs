@@ -1,12 +1,25 @@
-import { llms, loader } from "fumadocs-core/source";
-import { docsRoute } from "./shared";
-import { defineDocs } from "fumadocs-mdx/macro";
+import { loader } from "fumadocs-core/source";
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
+import { defineDocs } from "fumadocs-mdx/macro";
+import { z } from "zod";
+import { docsRoute } from "./shared";
 
+// `content/docs` is generated from the pinned product documentation by
+// `pnpm product-docs import`. See src/lib/product-docs/render.ts for the
+// frontmatter that each page carries.
 const docs = defineDocs({
   dir: "content/docs",
   docs: {
-    schema: pageSchema,
+    schema: pageSchema.extend({
+      title: z.string(),
+      navigationTitle: z.string().optional(),
+      titleId: z.string(),
+      source: z.object({
+        repository: z.string(),
+        commit: z.string(),
+        path: z.string(),
+      }),
+    }),
   },
   meta: {
     schema: metaSchema,
@@ -16,11 +29,43 @@ const docs = defineDocs({
 // See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader(docs.toFumadocsSource(), {
   baseUrl: docsRoute,
+  plugins: ({ typedPlugin }) => [
+    typedPlugin({
+      transformPageTree: {
+        // The manifest can give a page another label in the sidebar.
+        file(node, file) {
+          const page = file ? this.storage.read(file) : undefined;
+          if (page?.format === "page" && page.data.navigationTitle) {
+            node.name = page.data.navigationTitle;
+          }
+          return node;
+        },
+        // A label such as "[Beta] Guides" is text, not an icon name.
+        separator(node) {
+          if (typeof node.icon === "string") {
+            node.name = `[${node.icon}]${typeof node.name === "string" ? node.name : ""}`;
+            node.icon = undefined;
+          }
+          return node;
+        },
+      },
+    }),
+  ],
 });
 
-export const docsLlms = llms(source, {
-  section: (folder) => (folder.root ? { collapse: true } : false),
-  renderPage: async (page) => `# ${page.data.title} (${page.url})
+/** The products of the site: the root folders of the page tree. */
+export function getProducts(): { name: string; description?: string; url: string }[] {
+  return source.getPageTree().children.flatMap((node) => {
+    if (node.type !== "folder" || !node.root) return [];
+    const entry = node.index ?? node.children.find((child) => child.type === "page");
+    if (entry?.type !== "page") return [];
 
-${await page.data.getText("processed")}`,
-});
+    return [
+      {
+        name: typeof node.name === "string" ? node.name : "",
+        description: typeof node.description === "string" ? node.description : undefined,
+        url: entry.url,
+      },
+    ];
+  });
+}
