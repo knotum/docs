@@ -210,9 +210,9 @@ Maintainers can focus on exceptions, consequential decisions and spot checks.
 
 The documentation site imports product documentation while it builds. It has
 no webhook endpoint, no persistent storage and no step that activates content
-in a running site. A deployment is reproducible from this repository alone,
-the pin is reviewed like any other change and reverting it restores the
-previous documentation.
+in a running site. The pins in this repository determine the content of a
+deployment. A pin is reviewed like any other change and reverting it restores
+the previous documentation.
 
 ### Pins
 
@@ -243,29 +243,43 @@ describe the same commit. Keep imported content out of this repository's Git
 history.
 
 A commit that cannot be fetched or any validation error fails the build. Report
-each finding with its file and position. Never publish a partial import. The
-deployed site only changes with a successful build, so it keeps serving its
-content until then.
+each finding with its file and position where it has one. Never publish a
+partial import. The default branch is deployed from the repository's
+Dockerfile. A failed build produces no image, so the running site keeps
+serving its content.
 
-The health endpoint reports the pinned commit and version of each product.
-Compare it with `product-docs.json` to see what a deployment serves.
+`GET /health` answers with `status` and, for each product, its `repository`,
+`commit` and `version`. Compare it with `product-docs.json` to see what a
+deployment serves.
 
 ### Releases
 
-1. The product publishes a release. Its tag `vX.Y.Z` points at a commit on the
-   default branch.
-2. The product's release workflow notifies this repository with the product
-   repository, the version and the commit.
-3. The pin workflow treats the notification as untrusted. It accepts only
-   products already listed in `product-docs.json`, checks with GitHub that the
-   release tag exists in the product repository and points at the commit, and
-   ignores a release that is not newer than the pinned version. It then opens
-   a pull request that changes only this pin. Repeating a notification for the
-   pinned release changes nothing. The maintainer can start the workflow by
-   hand to retry.
+1. The product publishes a release. Its tag is `v` followed by the version,
+   such as `v0.1.0`, and points at a commit on the default branch.
+2. The product's release workflow notifies this repository with a
+   `repository_dispatch` event of type `product-release`. The payload names
+   the `repository`, the `version` without `v` and the full `commit`.
+3. The pin workflow opens or updates a pull request that changes only this
+   product's pin. The maintainer can start it by hand with the same three
+   values, and it verifies them the same way.
 4. The checks run on the pin pull request, including the production build with
-   the import. Merging it publishes the release with the next deployment of
-   the default branch.
+   the import. An app identity opens it, because GitHub starts no checks for a
+   pull request that a workflow opens with its own token. Merging it publishes
+   the release with the next deployment of the default branch.
+
+The pin workflow treats the notification as untrusted.
+
+- It fails for a product that `product-docs.json` does not list, for a tag
+  that is missing in the product repository and for a tag that does not point
+  at the given commit. It asks GitHub itself and never trusts the payload.
+- It compares versions as semantic versions. Without a pinned version, it
+  accepts any verified release.
+- It ends successfully without a change for the pinned release and for an
+  older one. It fails if the pinned version arrives with another commit,
+  because a release tag has moved.
+- It keeps at most one open pin pull request per product. A newer release
+  updates that pull request. The same release or an older one leaves it
+  unchanged.
 
 Serve one pinned commit per product at a stable URL. To return to an earlier
 release, revert the pin.
@@ -279,12 +293,19 @@ release, revert the pin.
 - Follow links from copied Markdown and both indexes without a base URL.
   Verify fragments, pinned repository links and absolute asset URLs.
 - Pin a commit with a broken link or an unsupported asset. Check that the
-  build fails, names the file and position and leaves nothing to deploy.
+  build exits with an error, names the file and position and produces no
+  build output or image.
 - Pin a commit that adds a page and removes another, then rebuild. Check the
   start page, navigation, search, Markdown and AI exports. The new page
   appears in all of them and the removed page in none.
-- Run the pin update for the release that is already pinned and check that it
-  changes nothing. Check that it refuses an unknown product, an older version
-  and a tag that does not point at the given commit.
+- Commits for the two checks above can be local commits on top of the pinned
+  one. They need not be pushed.
+- Run the pin update for a newer verified release. Check that it changes only
+  that product's pin, that one pull request results and that the checks run
+  on it.
+- Run the pin update for the pinned release and for an older one and check
+  that nothing changes. Check that it fails for an unknown product and for a
+  tag that does not point at the given commit. With a pin pull request open,
+  check that a newer release updates it instead of opening a second one.
 - Build the container image and start it. Check that it serves the pages and
   exports and that the health endpoint reports the pinned commit.
