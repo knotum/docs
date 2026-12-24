@@ -14,14 +14,12 @@ const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /**
  * Variables that point Git at a repository, index or object store. Git
  * sets some of them for hooks, and they would override the directory that
- * a command names.
+ * a command names. Configuration that the caller passes on, such as proxy
+ * settings in GIT_CONFIG_PARAMETERS, stays.
  */
 const REPOSITORY_VARIABLES = [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_COMMON_DIR",
-  "GIT_CONFIG",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
   "GIT_DIR",
   "GIT_GRAFT_FILE",
   "GIT_IMPLICIT_WORK_TREE",

@@ -94,9 +94,17 @@ describe("GitSnapshot isolation", () => {
   });
 
   it("drops the variables that point Git at a repository", () => {
-    const env = gitEnvironment({ GIT_DIR: "/x/.git", GIT_WORK_TREE: "/x", PATH: "/bin" });
+    const env = gitEnvironment({
+      GIT_DIR: "/x/.git",
+      GIT_WORK_TREE: "/x",
+      GIT_CONFIG_PARAMETERS: "'http.proxy=http://proxy.example'",
+      PATH: "/bin",
+    });
 
-    expect(env).toEqual({ PATH: "/bin" });
+    expect(env).toEqual({
+      GIT_CONFIG_PARAMETERS: "'http.proxy=http://proxy.example'",
+      PATH: "/bin",
+    });
   });
 
   it("says why a directory is not a repository", async () => {
