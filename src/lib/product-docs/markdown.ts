@@ -66,7 +66,15 @@ export interface PageAnalysis {
 }
 
 const FRONTMATTER = /^(?:---|\+\+\+)[ \t]*\r?\n/;
-const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+/** A complete frontmatter block, from its opening to its closing fence. */
+const FRONTMATTER_BLOCK =
+  /^(---|\+\+\+)[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)/;
+/**
+ * An HTML comment as browsers read it. A comment cannot start with `>` or
+ * `->` and ends at the first `-->` or `--!>`, so `<!-- a --!><img>` is a
+ * comment followed by markup.
+ */
+const HTML_COMMENT = /<!--(?!-?>)(?:(?!--!?>)[\s\S])*-->/g;
 
 /**
  * Parses a portable Markdown page (CommonMark with GitHub extensions) and
@@ -111,16 +119,42 @@ export function analyzePage(source: string, file: string): PageAnalysis {
 
   const links: LinkOccurrence[] = [];
   const uses = collectReferenceUses(tree);
+  const defined = new Set<string>();
 
-  walk(tree, (node) => {
+  walk(tree, (node, hasPosition) => {
     switch (node.type) {
       case "html":
         checkHtml(node, at(node), diagnostics);
         break;
+      case "heading":
+        if (containsHtml(node)) {
+          diagnostics.push(
+            error(
+              "page/heading-comment",
+              "Move the HTML comment out of the heading. It would become part of the heading's anchor.",
+              at(node),
+            ),
+          );
+        }
+        break;
+      case "definition":
+        // Only the first definition of a label is ever used.
+        if (defined.has(node.identifier)) {
+          diagnostics.push(
+            error(
+              "page/duplicate-definition",
+              `The link label "${node.label ?? node.identifier}" is defined a second time. Only the first definition is used.`,
+              at(node),
+            ),
+          );
+          break;
+        }
+        defined.add(node.identifier);
+        links.push(toOccurrence(node, ranges.get(node), uses, text, hasPosition));
+        break;
       case "link":
       case "image":
-      case "definition":
-        links.push(toOccurrence(node, ranges.get(node), uses, text));
+        links.push(toOccurrence(node, ranges.get(node), uses, text, hasPosition));
         break;
     }
   });
@@ -133,7 +167,9 @@ export function analyzePage(source: string, file: string): PageAnalysis {
  * fragments that point into repository files outside the published pages.
  */
 export function headingIds(source: string): Set<string> {
-  const { tree } = parse(source.replace(/^\uFEFF/, ""));
+  // GitHub shows frontmatter as a table, never as headings.
+  const text = source.replace(/^\uFEFF/, "").replace(FRONTMATTER_BLOCK, "");
+  const { tree } = parse(text);
   return new Set(collectHeadings(tree).map((heading) => heading.id));
 }
 
@@ -234,8 +270,21 @@ function readTitle(
   return undefined;
 }
 
+/** Readable text of a heading: no image alt, no HTML, line breaks as spaces. */
 function headingText(node: HeadingNode): string {
-  return toString(node, { includeImageAlt: false }).replace(/\s+/g, " ").trim();
+  const read = (child: Nodes): string => {
+    if (child.type === "break") return " ";
+    if (child.type === "html" || child.type === "image") return "";
+    if ("children" in child) return child.children.map(read).join("");
+    return "value" in child ? child.value : "";
+  };
+
+  return read(node).replace(/\s+/g, " ").trim();
+}
+
+function containsHtml(node: Nodes): boolean {
+  if (node.type === "html") return true;
+  return "children" in node && node.children.some(containsHtml);
 }
 
 function collectReferenceUses(tree: Root): Map<string, Set<LinkUse>> {
@@ -256,6 +305,7 @@ function toOccurrence(
   range: SourceRange | undefined,
   referenceUses: Map<string, Set<LinkUse>>,
   source: string,
+  hasPosition: boolean,
 ): LinkOccurrence {
   const line = node.position?.start.line ?? 0;
   const column = node.position?.start.column ?? 0;
@@ -274,8 +324,10 @@ function toOccurrence(
   }
 
   // Without a destination, the link is `<https://…>` or a GFM literal.
-  const start = node.position?.start.offset ?? 0;
-  const kind = source[start] === "<" ? "autolink" : "literal";
+  // Literals are found after parsing and have no position of their own.
+  const start = hasPosition ? node.position?.start.offset : undefined;
+  const kind =
+    start !== undefined && source[start] === "<" ? "autolink" : "literal";
   return { kind, url: node.url, uses, ...at };
 }
 
@@ -301,9 +353,24 @@ function isCommentOnly(node: Nodes): boolean {
   );
 }
 
-function walk(node: Nodes, visit: (node: Nodes) => void): void {
-  visit(node);
-  if ("children" in node) {
-    for (const child of node.children) walk(child, visit);
+/**
+ * Visits every node. A node without a position, such as a GFM literal, takes
+ * the position of its parent, so findings still point at a line.
+ */
+function walk(
+  node: Nodes,
+  visit: (node: Nodes, hasPosition: boolean) => void,
+): void {
+  visit(node, true);
+  if (!("children" in node)) return;
+
+  for (const child of node.children) {
+    if (child.position) {
+      walk(child, visit);
+    } else {
+      child.position = node.position;
+      visit(child, false);
+      // Children of a literal are plain text.
+    }
   }
 }

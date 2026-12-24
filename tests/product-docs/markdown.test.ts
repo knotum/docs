@@ -249,3 +249,75 @@ describe("analyzePage links", () => {
     expect(destinations(analysis)).toEqual(["one.md", "two.md"]);
   });
 });
+
+describe("analyzePage after review", () => {
+  it.each([
+    "<!-- a --!><img src=x onerror=alert(1)> -->",
+    "<!--><img src=x onerror=alert(1)>-->",
+    "<!---><script>alert(1)</script>-->",
+    "<!-- a --><script>x</script><!-- b -->",
+    "<!-- never closed",
+    "Text <!-- a --!><b>bold</b> --> text.",
+  ])("rejects markup that only looks like a comment: %s", (html) => {
+    expect(codes(analyze(`# T\n\n${html}\n`))).toEqual(["error:page/raw-html"]);
+  });
+
+  it("still allows an empty comment", () => {
+    expect(analyze("# T\n\n<!---->\n").diagnostics).toEqual([]);
+  });
+
+  it("rejects a comment inside a heading", () => {
+    const analysis = analyze("# Title <!-- omit in toc -->\n\n## Setup <!-- note -->\n");
+
+    expect(analysis.title).toBe("Title");
+    expect(codes(analysis)).toEqual([
+      "error:page/heading-comment",
+      "error:page/heading-comment",
+    ]);
+  });
+
+  it("treats an H1 that only holds a comment as a missing title", () => {
+    const analysis = analyze("# <!-- x -->\n");
+
+    expect(analysis.title).toBeUndefined();
+    expect(codes(analysis)).toContain("error:page/missing-title");
+  });
+
+  it("reads a line break in a title as a space", () => {
+    expect(analyze("Foo\\\nBar\n===\n").title).toBe("Foo Bar");
+  });
+
+  it("rejects TOML-style frontmatter", () => {
+    expect(codes(analyze("+++\ntitle = 'x'\n+++\n\n# T\n"))).toContain(
+      "error:page/frontmatter",
+    );
+  });
+
+  it("gives literals the position of their paragraph", () => {
+    const analysis = analyze("<!-- c -->\n\n# T\n\nSee www.example.com today.\n");
+
+    expect(analysis.links).toEqual([
+      expect.objectContaining({ kind: "literal", url: "http://www.example.com", line: 5 }),
+    ]);
+  });
+
+  it("uses only the first definition of a label", () => {
+    const analysis = analyze("# T\n\n[x]\n\n[x]: ok.md\n[X]: gone.md\n");
+
+    expect(analysis.links.map((link) => link.url)).toEqual(["ok.md"]);
+    expect(analysis.diagnostics.map((d) => [d.code, d.line])).toEqual([
+      ["page/duplicate-definition", 6],
+    ]);
+  });
+
+  it("keeps an image without a destination as an image", () => {
+    expect(analyze("# T\n\n![x]()\n").links).toEqual([
+      expect.objectContaining({ kind: "image", url: "", uses: ["image"] }),
+    ]);
+  });
+
+  it("ignores frontmatter and a byte order mark in repository files", () => {
+    expect([...headingIds("\uFEFF---\nname: Setup\n---\n\n# Setup\n")]).toEqual(["setup"]);
+    expect([...headingIds("\uFEFF# Setup\n")]).toEqual(["setup"]);
+  });
+});
