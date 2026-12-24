@@ -85,6 +85,34 @@ Fetched commits are cached in `.cache/product-docs/`, which Git ignores, and
 a commit in the cache is not fetched again. The cache only saves time, so
 delete it whenever you like.
 
+### Pin a release
+
+When a product publishes a release, its release workflow notifies this
+repository, and the workflow [Pin product release](.github/workflows/pin-product.yml)
+opens a pull request that pins the release from the branch `pin-<product>`.
+A newer release updates that pull request, so each product has one at most.
+The workflow owns that branch: it replaces the branch with one commit on top
+of `main`, so do not commit to it by hand. CI builds the site with the
+new pin on it, and merging it publishes the release with the next deployment.
+
+The workflow trusts nothing in the notice. It asks GitHub whether the tag
+`v<version>` of the product points at the named commit and whether that
+commit is on the default branch, and it refuses products that
+`product-docs.json` does not list. It changes nothing for the pinned release
+or an older one.
+
+To start it by hand, run the workflow on GitHub with the repository, the
+version and the commit of the release. To verify a release and see the pin
+it leads to, without changing anything on GitHub:
+
+```sh
+node src/lib/product-docs/pin-cli.ts --dry-run \
+  --repository knotum/sheetsmith --version 0.1.0 --commit <full commit SHA>
+```
+
+The dry run compares with the local `product-docs.json` and does not look at
+an open pin pull request.
+
 ### Build with a local commit
 
 To try a commit that is not pushed, commit it in a local clone, set its SHA

@@ -1,0 +1,78 @@
+name: Pin product release
+
+# Opens or updates the pin pull request of a product after it has published a
+# release. Products notify this repository with a repository_dispatch event of
+# type "product-release"; a maintainer can start the same run by hand.
+#
+# The notice is untrusted. The command verifies the tag and the commit at
+# GitHub before it changes anything. See "Releases" in
+# docs/specs/product-documentation.md.
+
+on:
+  repository_dispatch:
+    types: [product-release]
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Product repository, such as knotum/sheetsmith"
+        required: true
+        type: string
+      version:
+        description: "Released version without v, such as 0.1.0"
+        required: true
+        type: string
+      commit:
+        description: "Full SHA of the commit that the release tag points at"
+        required: true
+        type: string
+
+# The app token writes the branch and the pull request. GITHUB_TOKEN only reads.
+permissions:
+  contents: read
+
+# One run per product at a time, so two notices never race for the pin branch.
+# Waiting runs queue up. By default a newer run would cancel the one that waits.
+concurrency:
+  group: pin-${{ github.event.client_payload.repository || inputs.repository }}
+  queue: max
+
+jobs:
+  pin:
+    name: pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Always the code of the default branch, also for a run started by hand.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # The command needs Node.js and nothing from node_modules, so no
+      # dependency runs next to the app token.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      # A pull request opened with GITHUB_TOKEN gets no CI run; one opened by
+      # the app does. GitHub signs the commit that the app creates through the API.
+      - name: Create app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Values of the notice reach the command as environment variables only,
+      # never as part of a script.
+      - name: Verify the release and update the pin pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
+          RELEASE_VERSION: ${{ github.event.client_payload.version || inputs.version }}
+          RELEASE_COMMIT: ${{ github.event.client_payload.commit || inputs.commit }}
+        run: node src/lib/product-docs/pin-cli.ts
