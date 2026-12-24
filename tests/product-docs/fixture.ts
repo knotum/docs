@@ -3,6 +3,7 @@ import { cp, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitEnvironment } from "@/lib/product-docs/git-snapshot";
 import { MemorySnapshot } from "@/lib/product-docs/snapshot";
 
 /** Commit that in-memory fixture snapshots claim to represent. */
@@ -27,7 +28,10 @@ export async function fixtureSnapshot(name: string): Promise<MemorySnapshot> {
   return new MemorySnapshot({ commit: COMMIT, files });
 }
 
-/** Runs Git in `directory` with a fixed identity and without signing. */
+/**
+ * Runs Git in `directory` with a fixed identity, without signing and
+ * without the configuration or repository variables of the caller.
+ */
 export function git(directory: string, ...args: string[]): string {
   return execFileSync(
     "git",
@@ -42,7 +46,14 @@ export function git(directory: string, ...args: string[]): string {
       "commit.gpgsign=false",
       ...args,
     ],
-    { encoding: "utf8" },
+    {
+      encoding: "utf8",
+      env: {
+        ...gitEnvironment(),
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    },
   ).trim();
 }
 

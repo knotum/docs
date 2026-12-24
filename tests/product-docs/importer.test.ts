@@ -38,7 +38,6 @@ describe("validateRelease", () => {
       product: "gadgets",
       repository: "knotum/gadgets",
       commit: COMMIT,
-      snapshot: "memory",
       title: "Gadgets",
       description: "Assemble example gadgets from YAML.",
     });
@@ -180,6 +179,19 @@ describe("validateRelease", () => {
     expect(codes(result).sort()).toEqual(["page/invalid-encoding", "page/too-large"]);
   });
 
+  it("reports an unreadable page once, without follow-up anchor errors", async () => {
+    const result = await validateRelease(
+      memory({
+        ...minimal,
+        "docs/public/index.md": "# Start\n\n[setup](guide.md#setup)\n",
+        "docs/public/guide.md": Uint8Array.of(0x23, 0x20, 0xc3, 0x28),
+      }),
+      { repository: "knotum/gadgets" },
+    );
+
+    expect(codes(result)).toEqual(["page/invalid-encoding"]);
+  });
+
   it("still checks anchors on pages that fail for other reasons", async () => {
     const result = await validateRelease(
       memory({
@@ -192,7 +204,7 @@ describe("validateRelease", () => {
     expect(codes(result)).toEqual(["page/title-not-first"]);
   });
 
-  it("does not publish an asset that only an unused definition names", async () => {
+  it("rejects a definition that nothing references", async () => {
     const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
     const result = await validateRelease(
       memory({
@@ -203,8 +215,7 @@ describe("validateRelease", () => {
       { repository: "knotum/gadgets" },
     );
 
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.release.assets).toEqual([]);
+    expect(result.ok).toBe(false);
     expect(codes(result)).toEqual(["link/unused-definition"]);
   });
 

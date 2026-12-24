@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GitSnapshot,
+  gitEnvironment,
   githubRepositoryOf,
   isWorkTreeRoot,
   resolveCommit,
+  workTreeProblem,
 } from "@/lib/product-docs/git-snapshot";
 import { git as gitIn } from "./fixture";
 
@@ -76,6 +78,34 @@ describe("GitSnapshot", () => {
   );
 });
 
+describe("GitSnapshot isolation", () => {
+  it("reads the original object when a replace ref exists", async () => {
+    const path = "README.md";
+    const blob = git("rev-parse", `HEAD:${path}`);
+    await write("replacement.txt", "replaced\n");
+    const other = git("hash-object", "-w", "replacement.txt");
+    git("replace", blob, other);
+    try {
+      const snapshot = await GitSnapshot.open(repo, "HEAD");
+      expect(text(await snapshot.readFile(path))).toBe("# Readme\n");
+    } finally {
+      git("replace", "-d", blob);
+    }
+  });
+
+  it("drops the variables that point Git at a repository", () => {
+    const env = gitEnvironment({ GIT_DIR: "/x/.git", GIT_WORK_TREE: "/x", PATH: "/bin" });
+
+    expect(env).toEqual({ PATH: "/bin" });
+  });
+
+  it("says why a directory is not a repository", async () => {
+    expect(await workTreeProblem(repo)).toBeUndefined();
+    expect(await workTreeProblem(join(repo, "docs"))).toContain("sits inside the repository");
+    expect(await workTreeProblem(tmpdir())).toMatch(/not a git repository/i);
+  });
+});
+
 describe("repository helpers", () => {
   it("recognises the top level of a working tree only", async () => {
     expect(await isWorkTreeRoot(repo)).toBe(true);
@@ -87,7 +117,10 @@ describe("repository helpers", () => {
     ["https://github.com/knotum/gadgets.git", "knotum/gadgets"],
     ["git@github.com:knotum/gadgets.git", "knotum/gadgets"],
     ["https://github.com/knotum/gadgets", "knotum/gadgets"],
+    ["ssh://git@github.com/knotum/gadgets.git", "knotum/gadgets"],
     ["https://gitlab.com/knotum/gadgets.git", undefined],
+    ["https://notgithub.com/knotum/gadgets.git", undefined],
+    ["https://example.com/github.com/knotum/gadgets", undefined],
   ])("derives the GitHub repository from %s", async (url, expected) => {
     git("remote", "add", "origin", url);
     try {

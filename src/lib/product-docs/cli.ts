@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { formatDiagnostic, type Diagnostic } from "./diagnostics.ts";
-import { GitSnapshot, githubRepositoryOf, isWorkTreeRoot } from "./git-snapshot.ts";
+import { formatDiagnostic, singleLine, type Diagnostic } from "./diagnostics.ts";
+import { GitSnapshot, githubRepositoryOf, workTreeProblem } from "./git-snapshot.ts";
 import { validateRelease, type ValidationResult } from "./importer.ts";
+import { productSlugFromRepository } from "./navigation.ts";
 import type { RepositorySnapshot } from "./snapshot.ts";
 
 const USAGE = `Usage: pnpm product-docs validate <repository> [options]
@@ -45,9 +45,10 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
 
   try {
     const directory = resolve(io.cwd, args.repositoryPath);
-    if (!(await isWorkTreeRoot(directory))) {
+    const problem = await workTreeProblem(directory);
+    if (problem !== undefined) {
       throw new UsageError(
-        `${directory} is not the top level of a Git repository.`,
+        `${directory} is not the top level of a Git repository: ${problem}`,
       );
     }
 
@@ -55,6 +56,11 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     if (!repository) {
       throw new UsageError(
         `Cannot derive the GitHub repository of ${directory}. Pass --repository <owner/name>.`,
+      );
+    }
+    if (!productSlugFromRepository(repository)) {
+      throw new UsageError(
+        `${JSON.stringify(repository)} is not a GitHub owner/name whose name can serve as a URL prefix.`,
       );
     }
 
@@ -68,7 +74,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     );
     return result.ok ? 0 : 1;
   } catch (cause) {
-    io.stderr(`${message(cause)}\n`);
+    io.stderr(`${singleLine(message(cause))}\n`);
     return 2;
   }
 }
@@ -132,7 +138,9 @@ export function textReport(
   lines.push(
     `Valid: ${where} publishes ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under /${release.product}.`,
     ...release.pages.map(
-      (page) => `  ${page.url}  ${page.title}  (${page.sourcePath})`,
+      // Titles come from the product and must not reach a terminal raw.
+      (page) =>
+        singleLine(`  ${page.url}  ${page.title}  (${page.sourcePath})`),
     ),
     ...release.assets.map((asset) => `  ${asset.url}  (${asset.mediaType})`),
   );
@@ -180,8 +188,7 @@ function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-const invokedPath = process.argv[1];
-if (invokedPath && import.meta.url === pathToFileURL(resolve(invokedPath)).href) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),

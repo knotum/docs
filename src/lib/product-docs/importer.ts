@@ -29,11 +29,7 @@ import {
   type NavigationNode,
 } from "./navigation.ts";
 import { MANIFEST_PATH } from "./policy.ts";
-import type {
-  FileIndex,
-  RepositorySnapshot,
-  SnapshotSource,
-} from "./snapshot.ts";
+import type { FileIndex, RepositorySnapshot } from "./snapshot.ts";
 
 /** Upper bound for a single Markdown file the importer reads. */
 export const MAX_MARKDOWN_BYTES = 1024 * 1024;
@@ -65,7 +61,6 @@ export interface ValidatedRelease {
   readonly product: string;
   readonly repository: string;
   readonly commit: string;
-  readonly snapshot: SnapshotSource;
   readonly title: string;
   readonly description: string;
   /** Pages in manifest order. */
@@ -86,7 +81,7 @@ export type ValidationResult =
 /**
  * Validates the product documentation of a repository snapshot against the
  * publication rules. Reads only through the snapshot and writes nothing, so
- * it can run before any staging or activation step. Collects every finding
+ * a build can run it before it generates any output. Collects every finding
  * it can instead of stopping at the first.
  */
 export async function validateRelease(
@@ -125,10 +120,18 @@ export async function validateRelease(
     ]);
   }
 
-  const parsed = parseManifest(manifestText.text);
-  if (!parsed.ok) return fail(parsed.diagnostics);
-
-  const planned = planPublication(parsed.manifest, product, files);
+  let planned: ReturnType<typeof planPublication>;
+  try {
+    const parsed = parseManifest(manifestText.text);
+    if (!parsed.ok) return fail(parsed.diagnostics);
+    planned = planPublication(parsed.manifest, product, files);
+  } catch (cause) {
+    return fail([
+      error("manifest/unparsable", `The manifest cannot be processed: ${reason(cause)}`, {
+        file: MANIFEST_PATH,
+      }),
+    ]);
+  }
   if (!planned.ok) return fail(planned.diagnostics);
   const { plan } = planned;
 
@@ -144,9 +147,18 @@ export async function validateRelease(
       continue;
     }
 
-    const analysis = analyzePage(text.text, page.sourcePath);
-    analyses.set(page.sourcePath, analysis);
-    diagnostics.push(...analysis.diagnostics);
+    try {
+      const analysis = analyzePage(text.text, page.sourcePath);
+      analyses.set(page.sourcePath, analysis);
+      diagnostics.push(...analysis.diagnostics);
+    } catch (cause) {
+      // Very deep nesting exhausts the parser's stack.
+      diagnostics.push(
+        error("page/unparsable", `The page cannot be parsed: ${reason(cause)}`, {
+          file: page.sourcePath,
+        }),
+      );
+    }
   }
 
   const listed = new Map<string, ListedPage>(
@@ -154,9 +166,7 @@ export async function validateRelease(
       page.sourcePath,
       {
         url: page.url,
-        anchors: new Set(
-          analyses.get(page.sourcePath)?.headings.map((h) => h.id) ?? [],
-        ),
+        anchors: anchorsOf(analyses.get(page.sourcePath)),
       },
     ]),
   );
@@ -234,7 +244,6 @@ export async function validateRelease(
       product,
       repository: options.repository,
       commit: snapshot.commit,
-      snapshot: snapshot.source,
       title: plan.title,
       description: plan.description,
       pages,
@@ -242,6 +251,16 @@ export async function validateRelease(
       assets: assets.assets,
     },
   };
+}
+
+function anchorsOf(
+  analysis: PageAnalysis | undefined,
+): ReadonlySet<string> | undefined {
+  return analysis && new Set(analysis.headings.map((heading) => heading.id));
+}
+
+function reason(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 type TextResult =
@@ -276,7 +295,13 @@ async function readText(
     };
   }
 
-  const bytes = await snapshot.readFile(path);
+  let bytes: Uint8Array;
+  try {
+    bytes = await snapshot.readFile(path);
+  } catch {
+    return { problem: `${prefix}/unreadable`, message: `${path} cannot be read.` };
+  }
+  // The listing is not trusted for the limit itself.
   if (bytes.byteLength > MAX_MARKDOWN_BYTES) {
     return {
       problem: `${prefix}/too-large`,

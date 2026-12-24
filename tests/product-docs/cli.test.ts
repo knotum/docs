@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -125,6 +126,9 @@ describe("product-docs CLI", () => {
   it.each([
     [["validate", fixturePath("gadgets")], "is not the top level of a Git repository"],
     [["validate", ".", "--commit", "no-such-revision"], "is not a commit"],
+    [["validate", ".", "--commit", "^HEAD"], "does not name one commit"],
+    [["validate", ".", "--repository", "gadgets"], "is not a GitHub owner/name"],
+    [["validate", ".", "--repository", "https://github.com/knotum/gadgets"], "is not a GitHub owner/name"],
   ])("explains environment problems %j with exit status 2", async (argv, message) => {
     const result = await cli(...argv);
 
@@ -143,5 +147,52 @@ describe("product-docs CLI", () => {
       (error: { code: number }) => error,
     );
     expect(failure).toMatchObject({ code: 1 });
+  });
+
+  it("runs through a symbolic link to the checkout", async () => {
+    const run = promisify(execFile);
+    const scratch = await mkdtemp(join(tmpdir(), "product-docs-link-"));
+    try {
+      const link = join(scratch, "checkout");
+      await symlink(fileURLToPath(new URL("../..", import.meta.url)), link);
+      const failure = await run(process.execPath, [
+        join(link, "src/lib/product-docs/cli.ts"),
+        "validate",
+        broken.directory,
+      ]).catch((error: { code: number; stdout: string }) => error);
+
+      expect(failure).toMatchObject({ code: 1 });
+      expect(failure.stdout).toContain("Invalid: knotum/broken");
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores Git variables that point at another repository", async () => {
+    const run = promisify(execFile);
+    const { stdout } = await run(process.execPath, [cliPath, "validate", gadgets.directory], {
+      env: { ...process.env, GIT_DIR: join(broken.directory, ".git") },
+    });
+
+    expect(stdout).toContain("Valid: knotum/gadgets");
+  });
+
+  it("prints titles and findings from the product on one line each", async () => {
+    const repo = await fixtureRepository("gadgets");
+    try {
+      await writeFile(
+        join(repo.directory, "docs/public/index.md"),
+        "# Start \u001b[31mred\n\nSee [g](a%0A::error%20file=x::spoofed).\n",
+      );
+      const run = promisify(execFile);
+      await run("git", ["-C", repo.directory, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "x"]);
+      const result = await cli("validate", repo.directory);
+
+      expect(result.stdout).not.toContain("\u001b");
+      expect(result.stdout).not.toMatch(/^::error/m);
+      expect(result.stdout).toContain("\\u000a::error file=x::spoofed");
+    } finally {
+      await rm(repo.directory, { recursive: true, force: true });
+    }
   });
 });

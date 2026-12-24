@@ -9,16 +9,72 @@ import {
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 256 * 1024 * 1024;
+const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * Variables that point Git at a repository, index or object store. Git
+ * sets some of them for hooks, and they would override the directory that
+ * a command names.
+ */
+const REPOSITORY_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_DIR",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_SHALLOW_FILE",
+  "GIT_WORK_TREE",
+];
+
+/** The environment for Git commands that must act on the directory they name. */
+export function gitEnvironment(
+  base: Readonly<Record<string, string | undefined>> = process.env,
+): NodeJS.ProcessEnv {
+  const env: Record<string, string | undefined> = { ...base };
+  for (const name of REPOSITORY_VARIABLES) delete env[name];
+  return env as NodeJS.ProcessEnv;
+}
+
+/** A failed Git command, with what Git printed. */
+export class GitError extends Error {
+  /** True when the `git` program could not be started. */
+  readonly missing: boolean;
+
+  constructor(message: string, missing: boolean) {
+    super(message);
+    this.missing = missing;
+  }
+}
 
 async function git(
   directory: string,
   args: readonly string[],
 ): Promise<Buffer> {
-  const { stdout } = await run("git", ["-C", directory, ...args], {
-    encoding: "buffer",
-    maxBuffer: MAX_OUTPUT,
-  });
-  return stdout;
+  try {
+    // Replace refs would swap in other content for an object.
+    const { stdout } = await run(
+      "git",
+      ["--no-replace-objects", "-C", directory, ...args],
+      { encoding: "buffer", maxBuffer: MAX_OUTPUT, env: gitEnvironment() },
+    );
+    return stdout;
+  } catch (cause) {
+    const failure = cause as NodeJS.ErrnoException & { stderr?: Buffer };
+    if (failure.code === "ENOENT") {
+      throw new GitError("Git is not installed or not on the PATH.", true);
+    }
+    const printed = failure.stderr?.toString("utf8").trim();
+    throw new GitError(printed || failure.message, false);
+  }
 }
 
 /**
@@ -80,11 +136,19 @@ export async function resolveCommit(
     "--quiet",
     "--end-of-options",
     `${revision}^{commit}`,
-  ]).catch(() => {
-    throw new Error(`"${revision}" is not a commit in ${directory}`);
+  ]).catch((cause: GitError) => {
+    if (cause.missing) throw cause;
+    // Git prints nothing for an unknown revision and a reason otherwise.
+    const reason = cause.message.startsWith("Command failed") ? "" : `: ${cause.message}`;
+    throw new Error(`"${revision}" is not a commit in ${directory}${reason}`);
   });
 
-  return output.toString("utf8").trim();
+  const commit = output.toString("utf8").trim();
+  // `^HEAD` passes rev-parse as an exclusion and prints `^<sha>`.
+  if (!COMMIT_SHA.test(commit)) {
+    throw new Error(`"${revision}" does not name one commit in ${directory}`);
+  }
+  return commit;
 }
 
 /**
@@ -95,26 +159,45 @@ export async function resolveCommit(
 export async function githubRepositoryOf(
   directory: string,
 ): Promise<string | undefined> {
-  if (!(await isWorkTreeRoot(directory))) return undefined;
+  if ((await workTreeProblem(directory)) !== undefined) return undefined;
 
   const url = await git(directory, ["remote", "get-url", "origin"])
     .then((output) => output.toString("utf8").trim())
     .catch(() => undefined);
-  const match = url && /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+  const match =
+    url &&
+    /^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(
+      url,
+    );
 
   return match ? match[1] : undefined;
 }
 
+/**
+ * Returns why `directory` is not the top level of a Git working tree, or
+ * `undefined` when it is one. Throws when Git itself cannot be started.
+ */
+export async function workTreeProblem(
+  directory: string,
+): Promise<string | undefined> {
+  let top: string;
+  try {
+    top = (await git(directory, ["rev-parse", "--show-toplevel"]))
+      .toString("utf8")
+      .trim();
+  } catch (cause) {
+    if (cause instanceof GitError && cause.missing) throw cause;
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+
+  return (await realpath(top)) === (await realpath(directory))
+    ? undefined
+    : `it sits inside the repository at ${top}`;
+}
+
 /** True when `directory` is the top level of a Git working tree. */
 export async function isWorkTreeRoot(directory: string): Promise<boolean> {
-  const top = await git(directory, ["rev-parse", "--show-toplevel"])
-    .then((output) => output.toString("utf8").trim())
-    .catch(() => undefined);
-
-  return (
-    top !== undefined &&
-    (await realpath(top)) === (await realpath(directory))
-  );
+  return (await workTreeProblem(directory)) === undefined;
 }
 
 function parseTree(output: Buffer): {

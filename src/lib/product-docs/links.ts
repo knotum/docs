@@ -32,7 +32,8 @@ export interface ResolvedLink {
 export interface ListedPage {
   readonly url: string;
   /** Heading anchor ids of the page. */
-  readonly anchors: ReadonlySet<string>;
+  /** Heading ids of the page; `undefined` when the page could not be read. */
+  readonly anchors: ReadonlySet<string> | undefined;
 }
 
 export interface LinkContext {
@@ -438,7 +439,12 @@ export function githubUrl(
  * True when the fragment names a heading, or the top of the document:
  * browsers scroll to the top for an empty fragment and for `#top`.
  */
-function hasAnchor(anchors: ReadonlySet<string>, fragment: string): boolean {
+function hasAnchor(
+  anchors: ReadonlySet<string> | undefined,
+  fragment: string,
+): boolean {
+  // The unreadable page is reported itself; its anchors are unknown.
+  if (!anchors) return true;
   return (
     anchors.has(fragment) || fragment === "" || fragment.toLowerCase() === "top"
   );
