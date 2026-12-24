@@ -6,7 +6,7 @@ import {
   type AssetReference,
 } from "@/lib/product-docs/assets";
 import type { LinkUse } from "@/lib/product-docs/markdown";
-import { MemorySnapshot } from "@/lib/product-docs/snapshot";
+import { FileIndex, MemorySnapshot } from "@/lib/product-docs/snapshot";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const PAGE = "docs/public/index.md";
@@ -178,7 +178,9 @@ describe("validateAssets", () => {
     const result = await check({ "large.png": large }, [ref("large.png", ["image"])]);
 
     expect(result.codes).toEqual(["asset/too-large"]);
-    expect(result.messages).toContain("above the 2.0 MiB limit for image/png");
+    expect(result.messages).toContain(
+      "is 2.0 MiB (2097153 bytes), above the 2.0 MiB (2097152 bytes) limit for image/png",
+    );
   });
 
   it("enforces per-format and per-release limits from the policy", async () => {
@@ -231,5 +233,161 @@ describe("validateAssets", () => {
       column: 1,
     });
     expect(result.diagnostics[0]?.message).toMatch(/^docs\/public\/assets\/figure\.svg /);
+  });
+});
+
+describe("validateAssets after review", () => {
+  it("accepts a file at the limit and rejects one byte more", async () => {
+    const policy: AssetPolicy = {
+      ...DEFAULT_ASSET_POLICY,
+      formats: { txt: { ...DEFAULT_ASSET_POLICY.formats.txt!, maxBytes: 4 } },
+      maxTotalBytes: 8,
+    };
+
+    const atLimit = await check({ "a.txt": "1234", "b.txt": "1234" }, [ref("a.txt"), ref("b.txt")], {
+      policy,
+    });
+    expect(atLimit.codes).toEqual([]);
+    expect(atLimit.assets).toHaveLength(2);
+
+    const above = await check(
+      { "a.txt": "1234", "b.txt": "1234", "c.txt": "1" },
+      [ref("a.txt"), ref("b.txt"), ref("c.txt")],
+      { policy },
+    );
+    expect(above.codes).toEqual(["asset/total-too-large"]);
+  });
+
+  it("stops reading once the listed sizes exceed the total", async () => {
+    const policy: AssetPolicy = { ...DEFAULT_ASSET_POLICY, maxTotalBytes: 20 };
+    const repo = snapshot({ "a.png": bytes.png, "b.png": bytes.png, "c.png": bytes.png });
+    const read: string[] = [];
+
+    const result = await validateAssets(
+      [ref("a.png"), ref("b.png"), ref("c.png")],
+      "sheetsmith",
+      {
+        readFile: (path) => {
+          read.push(path);
+          return repo.readFile(path);
+        },
+      },
+      await repo.listFiles(),
+      policy,
+    );
+
+    expect(read).toEqual(["docs/public/assets/a.png"]);
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["asset/total-too-large"]);
+    expect(result.diagnostics[0]?.message).toContain("total 36 bytes");
+  });
+
+  it("counts a file once however often it is referenced", async () => {
+    const policy: AssetPolicy = { ...DEFAULT_ASSET_POLICY, maxTotalBytes: 12 };
+    const result = await check(
+      { "a.png": bytes.png },
+      [ref("a.png", ["image"], 1), ref("a.png", ["link"], 2), ref("a.png", ["image"], 3)],
+      { policy },
+    );
+
+    expect(result.codes).toEqual([]);
+    expect(result.assets).toHaveLength(1);
+  });
+
+  it("checks the bytes it read when the listed size is too small", async () => {
+    const repo = snapshot({ "big.txt": "x".repeat(2 * 1024 * 1024) });
+    const stale = new FileIndex([
+      { path: "docs/public/assets/big.txt", kind: "file", size: 10 },
+    ]);
+
+    const result = await validateAssets([ref("big.txt")], "sheetsmith", repo, stale);
+
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["asset/too-large"]);
+  });
+
+  it("reports a file that cannot be read", async () => {
+    const repo = snapshot({ "a.png": bytes.png });
+
+    const result = await validateAssets(
+      [ref("a.png")],
+      "sheetsmith",
+      { readFile: () => Promise.reject(new Error("object missing")) },
+      await repo.listFiles(),
+    );
+
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["asset/unreadable"]);
+  });
+
+  it("treats an extension that names an object property as unsupported", async () => {
+    const result = await check({ "figure.constructor": "x" }, [ref("figure.constructor")]);
+
+    expect(result.codes).toEqual(["asset/unsupported-format"]);
+    expect(result.messages).toContain("has an unsupported format");
+  });
+
+  it("rejects other RIFF files named .webp", async () => {
+    const wave = new TextEncoder().encode("RIFF\u0024\u0000\u0000\u0000WAVEfmt ");
+    const result = await check({ "sound.webp": wave }, [ref("sound.webp", ["image"])]);
+
+    expect(result.codes).toEqual(["asset/invalid-content"]);
+  });
+
+  it("rejects a submodule", async () => {
+    const result = await check({}, [ref("vendor.png", ["image"])], {
+      special: { "vendor.png": "submodule" },
+    });
+
+    expect(result.codes).toEqual(["asset/not-regular-file"]);
+  });
+
+  it("reports a broken file at every reference", async () => {
+    const result = await check({ "plot.png": "not a png" }, [
+      ref("plot.png", ["image"], 4),
+      ref("plot.png", ["link"], 9),
+    ]);
+
+    expect(result.diagnostics.map((d) => [d.code, d.line])).toEqual([
+      ["asset/invalid-content", 4],
+      ["asset/invalid-content", 9],
+    ]);
+  });
+
+  it("reports a wrong use together with wrong content", async () => {
+    const result = await check({ "manual.pdf": "not a pdf" }, [
+      ref("manual.pdf", ["image"], 2),
+      ref("manual.pdf", ["link"], 5),
+    ]);
+
+    expect(result.diagnostics.map((d) => [d.code, d.line])).toEqual([
+      ["asset/invalid-use", 2],
+      ["asset/invalid-content", 2],
+      ["asset/invalid-content", 5],
+    ]);
+  });
+
+  it("reports every problem of a mixed release with its position", async () => {
+    const result = await check(
+      { "ok.png": bytes.png, "bad.png": "x", "figure.svg": "<svg/>", "Big Name.png": bytes.png },
+      [
+        ref("ok.png", ["image"], 1),
+        ref("bad.png", ["image"], 2),
+        ref("figure.svg", ["image"], 3),
+        ref("Big Name.png", ["image"], 4),
+        ref("gone.pdf", ["link"], 5),
+      ],
+    );
+
+    expect(result.diagnostics.map((d) => [d.code, d.line])).toEqual([
+      ["asset/invalid-name", 4],
+      ["asset/invalid-content", 2],
+      ["asset/unsupported-format", 3],
+      ["asset/missing", 5],
+    ]);
+    expect(result.assets).toEqual([]);
+  });
+
+  it("explains the name rule", async () => {
+    const result = await check({ "-plot.png": bytes.png }, [ref("-plot.png", ["image"])]);
+
+    expect(result.messages).toContain("start and end with a letter or digit");
   });
 });

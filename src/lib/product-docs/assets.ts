@@ -1,4 +1,4 @@
-import { error, type Diagnostic } from "./diagnostics.ts";
+import { error, quote, type Diagnostic } from "./diagnostics.ts";
 import type { LinkUse } from "./markdown.ts";
 import { ASSETS_DIRECTORY, PATH_SEGMENT_PATTERN, PUBLIC_DIRECTORY } from "./policy.ts";
 import { resolveAssetUrl } from "./resolve-url.ts";
@@ -153,6 +153,8 @@ export async function validateAssets(
   const assets: PublishedAsset[] = [];
   const byPath = new Map<string, AssetReference[]>();
   let totalBytes = 0;
+  /** Listed sizes of the files read so far, to stop before reading too much. */
+  let listedBytes = 0;
 
   for (const reference of references) {
     const list = byPath.get(reference.sourcePath) ?? [];
@@ -161,16 +163,22 @@ export async function validateAssets(
   }
 
   for (const [sourcePath, refs] of [...byPath].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const first = refs[0];
-    if (!first) continue;
-    const report = (code: string, message: string, at: AssetReference = first) =>
-      diagnostics.push(
-        error(code, `${sourcePath} ${message}`, {
-          file: at.file,
-          line: at.line,
-          column: at.column,
-        }),
-      );
+    // A problem of the file itself is reported at every reference to it.
+    const report = (
+      code: string,
+      message: string,
+      at: readonly AssetReference[] = refs,
+    ) => {
+      for (const ref of at) {
+        diagnostics.push(
+          error(code, `${quote(sourcePath, 200).slice(1, -1)} ${message}`, {
+            file: ref.file,
+            line: ref.line,
+            column: ref.column,
+          }),
+        );
+      }
+    };
 
     const publicPath = sourcePath.slice(PUBLIC_DIRECTORY.length + 1);
     if (
@@ -179,7 +187,7 @@ export async function validateAssets(
     ) {
       report(
         "asset/invalid-name",
-        `must live under ${ASSETS_DIRECTORY}/ and use lowercase letters, digits, ".", "-" or "_" in each name.`,
+        `must live under ${ASSETS_DIRECTORY}/. Each name must use lowercase letters, digits, ".", "-" or "_" and start and end with a letter or digit.`,
       );
       continue;
     }
@@ -197,8 +205,13 @@ export async function validateAssets(
     const name = sourcePath.slice(sourcePath.lastIndexOf("/") + 1);
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 ? name.slice(dot + 1) : "";
-    const refusal = policy.refused[extension];
-    const format = policy.formats[extension];
+    // Own properties only: "constructor" is not a format.
+    const refusal = Object.hasOwn(policy.refused, extension)
+      ? policy.refused[extension]
+      : undefined;
+    const format = Object.hasOwn(policy.formats, extension)
+      ? policy.formats[extension]
+      : undefined;
     if (refusal || !format) {
       report(
         "asset/unsupported-format",
@@ -209,38 +222,48 @@ export async function validateAssets(
     }
 
     const embedded = refs.filter((ref) => ref.uses.includes("image"));
+    // Reported, but the size and content are still checked below.
     if (!format.embeddable && embedded.length > 0) {
-      for (const ref of embedded) {
-        report(
-          "asset/invalid-use",
-          `cannot be embedded as an image (${format.mediaType}). Link to it as a download instead.`,
-          ref,
-        );
-      }
-      continue;
+      report(
+        "asset/invalid-use",
+        `cannot be embedded as an image (${format.mediaType}). Link to it as a download instead.`,
+        embedded,
+      );
     }
+
+    const tooLarge = (bytes: number) =>
+      `is ${formatBytes(bytes)}, above the ${formatBytes(format.maxBytes)} limit for ${format.mediaType}.`;
 
     if (entry.size > format.maxBytes) {
-      report(
-        "asset/too-large",
-        `is ${formatBytes(entry.size)}, above the ${formatBytes(format.maxBytes)} limit for ${format.mediaType}.`,
-      );
+      report("asset/too-large", tooLarge(entry.size));
       continue;
     }
 
-    const content = await snapshot.readFile(sourcePath);
-    // Sizes from the file listing can be stale for working trees.
+    // Stop reading once the listed sizes exceed the total, so a release
+    // with many large files cannot exhaust memory.
+    listedBytes += entry.size;
+    if (listedBytes > policy.maxTotalBytes) continue;
+
+    let content: Uint8Array;
+    try {
+      content = await snapshot.readFile(sourcePath);
+    } catch {
+      report("asset/unreadable", "cannot be read.");
+      continue;
+    }
+
+    // The listing is not trusted for the limit itself.
     if (content.byteLength > format.maxBytes) {
-      report(
-        "asset/too-large",
-        `is ${formatBytes(content.byteLength)}, above the ${formatBytes(format.maxBytes)} limit for ${format.mediaType}.`,
-      );
+      report("asset/too-large", tooLarge(content.byteLength));
       continue;
     }
 
     const problem = format.check(content);
     if (problem) {
-      report("asset/invalid-content", `${problem}, so it is not a valid .${extension} file.`);
+      report(
+        "asset/invalid-content",
+        `${quote(problem, 200).slice(1, -1)}, so it is not a valid .${extension} file.`,
+      );
       continue;
     }
 
@@ -254,11 +277,12 @@ export async function validateAssets(
     });
   }
 
-  if (totalBytes > policy.maxTotalBytes) {
+  const total = Math.max(totalBytes, listedBytes);
+  if (total > policy.maxTotalBytes) {
     diagnostics.push(
       error(
         "asset/total-too-large",
-        `Published assets total ${formatBytes(totalBytes)}, above the ${formatBytes(policy.maxTotalBytes)} limit per release.`,
+        `Published assets total ${formatBytes(total)}, above the ${formatBytes(policy.maxTotalBytes)} limit per release.`,
       ),
     );
   }
@@ -284,8 +308,10 @@ function decodeText(bytes: Uint8Array): string | undefined {
   }
 }
 
+/** Rounded size, with the exact count when rounding would hide the difference. */
 function formatBytes(bytes: number): string {
-  if (bytes >= MIB) return `${(bytes / MIB).toFixed(1)} MiB`;
-  if (bytes >= KIB) return `${(bytes / KIB).toFixed(1)} KiB`;
-  return `${bytes} B`;
+  const exact = `${bytes} bytes`;
+  if (bytes >= MIB) return `${(bytes / MIB).toFixed(1)} MiB (${exact})`;
+  if (bytes >= KIB) return `${(bytes / KIB).toFixed(1)} KiB (${exact})`;
+  return exact;
 }
