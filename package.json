@@ -2,6 +2,7 @@
   "name": "docs",
   "version": "0.0.82",
   "private": true,
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
     "build": "next build",
     "dev": "next dev",

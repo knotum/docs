@@ -31,6 +31,18 @@ and the sidebar.
 See the [Fumadocs writing guide](https://fumadocs.dev/docs/next/markdown)
 to learn more about writing pages.
 
+## Checks
+
+Run the checks before you push. CI runs the same four commands on every
+pull request and on `main`.
+
+```sh
+pnpm lint
+pnpm types:check
+pnpm test
+pnpm build
+```
+
 ## Content
 
 Each product repository is the source of truth for its user documentation.
