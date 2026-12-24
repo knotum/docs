@@ -11,9 +11,13 @@ on:
 permissions:
   contents: read
 
+# A new push replaces the running check of a pull request. Every commit on main keeps its own result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
 
 jobs:
   check:

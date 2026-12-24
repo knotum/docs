@@ -5,7 +5,7 @@ The documentation site for Knotum products and APIs, built with
 
 ## Quickstart
 
-With Node.js and pnpm installed, run the following commands from
+With Node.js 26 and pnpm installed, run the following commands from
 the repository root:
 
 ```sh
