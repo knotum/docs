@@ -31,7 +31,8 @@ Options:
 Without --dry-run it needs the GitHub CLI with a token in GH_TOKEN and the
 documentation repository in GITHUB_REPOSITORY.
 
-Exit status: 0 pinned or nothing to do, 1 the release is refused, 2 usage error.
+Exit status: 0 pinned or nothing to do, 1 the release is refused, 2 usage
+error or a failed request to GitHub.
 `;
 
 export interface PinIo {

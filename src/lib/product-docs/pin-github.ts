@@ -102,16 +102,24 @@ export const gh: GitHubCli = (args, input) =>
           new Error(
             missing
               ? "The GitHub CLI (gh) is not installed or not on the PATH."
-              : `gh ${args.slice(0, 3).join(" ")} failed: ${stderr.trim() || failure.message}`,
+              : `gh ${args.slice(0, 4).join(" ")} failed: ${stderr.trim() || failure.message}`,
           ),
         );
       },
     );
+    // A command that exits before it has read its input reports that itself.
+    child.stdin?.on("error", () => undefined);
     child.stdin?.end(input ?? "");
   });
 
+/** Whether a failed call to the GitHub API was answered with "not found". */
+function notFound(cause: unknown): boolean {
+  return cause instanceof Error && /\(HTTP 404\)/.test(cause.message);
+}
+
 /**
- * The documentation repository on GitHub, through the GitHub CLI.
+ * The documentation repository on GitHub, through the REST API of the
+ * GitHub CLI.
  *
  * The pin commit is created with the Git database API and without author
  * or committer, so GitHub signs it for the app that the token belongs to.
@@ -137,16 +145,24 @@ export class GitHubSite implements SiteRepository {
     return this.#defaultBranch;
   }
 
-  #pins(commit: string): Promise<string> {
+  /**
+   * The pin file at a commit, or `undefined` when the commit has none. Any
+   * other failure is an error: an answer that did not arrive says nothing
+   * about the file.
+   */
+  #pins(commit: string): Promise<string | undefined> {
     return this.#gh([
       "api",
       this.#api(`contents/${PINS_PATH}?ref=${commit}`),
       "-H",
       "Accept: application/vnd.github.raw+json",
-    ]);
+    ]).catch((cause: unknown) => {
+      if (notFound(cause)) return undefined;
+      throw cause;
+    });
   }
 
-  #post(method: "POST" | "PATCH", path: string, body: unknown): Promise<string> {
+  #send(method: "POST" | "PATCH", path: string, body: unknown): Promise<string> {
     return this.#gh(["api", "-X", method, this.#api(path), "--input", "-"], JSON.stringify(body));
   }
 
@@ -155,34 +171,31 @@ export class GitHubSite implements SiteRepository {
     const commit = (
       await this.#gh(["api", this.#api(`git/ref/heads/${branch}`), "--jq", ".object.sha"])
     ).trim();
-    return { commit, pins: await this.#pins(commit) };
+    const pins = await this.#pins(commit);
+    if (pins === undefined) {
+      throw new PinError(`${this.#repository} has no ${PINS_PATH} on its default branch.`);
+    }
+    return { commit, pins };
   }
 
   async openPullRequest(branch: string): Promise<OpenPinPullRequest | undefined> {
+    const owner = this.#repository.split("/")[0];
+    // The filter leaves out forks and pull requests into other branches.
     const list = JSON.parse(
       await this.#gh([
-        "pr",
-        "list",
-        "--repo",
-        this.#repository,
-        "--head",
-        branch,
-        "--state",
-        "open",
-        "--json",
-        "number,url,headRefOid,isCrossRepository",
+        "api",
+        this.#api(`pulls?state=open&base=${await this.#branch()}&head=${owner}:${branch}`),
       ]),
-    ) as { number: number; url: string; headRefOid: string; isCrossRepository: boolean }[];
+    ) as {
+      number: number;
+      html_url: string;
+      head: { sha: string; repo: { full_name: string } | null };
+    }[];
 
-    // A fork can name a branch the same way. Only this repository counts.
-    const own = list.find((pullRequest) => !pullRequest.isCrossRepository);
+    const own = list.find((pull) => pull.head.repo?.full_name === this.#repository);
     if (!own) return undefined;
 
-    return {
-      number: own.number,
-      url: own.url,
-      pins: await this.#pins(own.headRefOid).catch(() => undefined),
-    };
+    return { number: own.number, url: own.html_url, pins: await this.#pins(own.head.sha) };
   }
 
   async publish(change: PinChange): Promise<string> {
@@ -190,13 +203,13 @@ export class GitHubSite implements SiteRepository {
       await this.#gh(["api", this.#api(`git/commits/${change.base}`), "--jq", ".tree.sha"])
     ).trim();
     const tree = JSON.parse(
-      await this.#post("POST", "git/trees", {
+      await this.#send("POST", "git/trees", {
         base_tree: baseTree,
         tree: [{ path: PINS_PATH, mode: "100644", type: "blob", content: change.pins }],
       }),
     ) as { sha: string };
     const commit = JSON.parse(
-      await this.#post("POST", "git/commits", {
+      await this.#send("POST", "git/commits", {
         message: change.title,
         tree: tree.sha,
         parents: [change.base],
@@ -213,46 +226,44 @@ export class GitHubSite implements SiteRepository {
       );
     }
 
+    // Title and body change before the branch moves. If a later step fails,
+    // the branch still proposes the old release, so the next run starts over
+    // and repairs the pull request.
+    let url: string | undefined;
+    if (change.pullRequest !== undefined) {
+      const updated = JSON.parse(
+        await this.#send("PATCH", `pulls/${change.pullRequest}`, {
+          title: change.title,
+          body: change.body,
+        }),
+      ) as { html_url: string };
+      url = updated.html_url;
+    }
+
     // The branch moves in one step, so an open pull request never loses its commits.
     const ref = `heads/${change.branch}`;
     const exists = await this.#gh(["api", this.#api(`git/ref/${ref}`), "--jq", ".object.sha"]).then(
       () => true,
-      () => false,
+      (cause: unknown) => {
+        if (notFound(cause)) return false;
+        throw cause;
+      },
     );
     if (exists) {
-      await this.#post("PATCH", `git/refs/${ref}`, { sha: commit.sha, force: true });
+      await this.#send("PATCH", `git/refs/${ref}`, { sha: commit.sha, force: true });
     } else {
-      await this.#post("POST", "git/refs", { ref: `refs/${ref}`, sha: commit.sha });
+      await this.#send("POST", "git/refs", { ref: `refs/${ref}`, sha: commit.sha });
     }
+    if (url !== undefined) return url;
 
-    if (change.pullRequest !== undefined) {
-      const number = String(change.pullRequest);
-      await this.#gh(
-        ["pr", "edit", number, "--repo", this.#repository, "--title", change.title, "--body-file", "-"],
-        change.body,
-      );
-      return (
-        await this.#gh(["pr", "view", number, "--repo", this.#repository, "--json", "url", "--jq", ".url"])
-      ).trim();
-    }
-
-    const created = await this.#gh(
-      [
-        "pr",
-        "create",
-        "--repo",
-        this.#repository,
-        "--base",
-        await this.#branch(),
-        "--head",
-        change.branch,
-        "--title",
-        change.title,
-        "--body-file",
-        "-",
-      ],
-      change.body,
-    );
-    return created.trim().split("\n").at(-1) ?? "";
+    const created = JSON.parse(
+      await this.#send("POST", "pulls", {
+        title: change.title,
+        body: change.body,
+        head: change.branch,
+        base: await this.#branch(),
+      }),
+    ) as { html_url: string };
+    return created.html_url;
   }
 }

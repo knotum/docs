@@ -75,8 +75,13 @@ describe("parseNotice", () => {
   });
 
   it.each([
-    [{ version: "0.2.0", commit: B }, "names no repository"],
-    [{ repository: 7, version: "0.2.0", commit: B }, "names no repository"],
+    [{ version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: 7, version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: "gadgets", version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: "knotum/gadgets ##[error]x", version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: "knotum/[a](https://example.com)", version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: `knotum/${"a".repeat(100)}`, version: "0.2.0", commit: B }, "GitHub owner/name"],
+    [{ repository: "knotum/gadgets", version: `1.0.0-${"a".repeat(100)}`, commit: B }, "semantic version"],
     [{ repository: "knotum/gadgets", version: "v0.2.0", commit: B }, 'without a leading "v"'],
     [{ repository: "knotum/gadgets", version: "0.2", commit: B }, "semantic version"],
     [{ repository: "knotum/gadgets", version: 2, commit: B }, "semantic version"],
@@ -189,7 +194,7 @@ describe("pinRelease", () => {
     ).rejects.toThrow("knotum/unknown is not a product in product-docs.json.");
     await expect(
       pinRelease({ repository: "KNOTUM/gadgets", version: "1.0.0", commit: B }, ports),
-    ).rejects.toThrow(PinError);
+    ).rejects.toThrow("KNOTUM/gadgets is not a product");
     expect(asked).toEqual([]);
     expect(published).toEqual([]);
   });
@@ -231,10 +236,11 @@ describe("pinRelease", () => {
   });
 
   describe("with a pin pull request open", () => {
+    // The proposal was opened when the other product still had an older pin.
     const open = (gadgets: object | undefined): OpenPinPullRequest => ({
       number: 7,
       url: "https://github.com/knotum/docs/pull/7",
-      pins: gadgets && pinFile(gadgets),
+      pins: gadgets && pinFile(gadgets).replace('"2.0.0"', '"1.9.0"'),
     });
 
     it("updates it for a newer release instead of opening a second one", async () => {
@@ -400,13 +406,30 @@ describe("GitHubSite", () => {
     title: "chore: pin gadgets 0.2.0",
     body: "Body\n",
   };
+  const COMMIT = "3".repeat(40);
+  const pull = (number: number, sha: string, repository = "knotum/docs") => ({
+    number,
+    html_url: `https://github.com/knotum/docs/pull/${number}`,
+    head: { sha, repo: { full_name: repository } },
+  });
 
   /** Answers the GitHub CLI calls of the site and records them. */
-  function cli(options: { branchExists?: boolean; verified?: boolean; pulls?: object[] } = {}) {
+  function cli(
+    options: {
+      branchExists?: boolean;
+      verified?: boolean;
+      pulls?: object[];
+      /** Calls that fail, by the start of their arguments, with the message of the failure. */
+      failures?: Record<string, string>;
+    } = {},
+  ) {
     const calls: { args: string; input?: string }[] = [];
     const run: GitHubCli = async (args, input) => {
       const line = args.join(" ");
       calls.push(input === undefined ? { args: line } : { args: line, input });
+      for (const [start, message] of Object.entries(options.failures ?? {})) {
+        if (line.startsWith(start)) throw new Error(`gh api failed: gh: ${message}`);
+      }
 
       if (line === "api repos/knotum/docs --jq .default_branch") return "trunk\n";
       if (line === "api repos/knotum/docs/git/ref/heads/trunk --jq .object.sha") return `${BASE}\n`;
@@ -415,28 +438,28 @@ describe("GitHubSite", () => {
       }
       if (line === `api repos/knotum/docs/git/commits/${BASE} --jq .tree.sha`) return "1".repeat(40);
       if (line === "api -X POST repos/knotum/docs/git/trees --input -") return JSON.stringify({ sha: "2".repeat(40) });
-      if (line === "api -X POST repos/knotum/docs/git/commits --input -") return JSON.stringify({ sha: "3".repeat(40) });
-      if (line === `api repos/knotum/docs/git/commits/${"3".repeat(40)} --jq .verification.verified`) {
+      if (line === "api -X POST repos/knotum/docs/git/commits --input -") return JSON.stringify({ sha: COMMIT });
+      if (line === `api repos/knotum/docs/git/commits/${COMMIT} --jq .verification.verified`) {
         return options.verified === false ? "false\n" : "true\n";
       }
       if (line === "api repos/knotum/docs/git/ref/heads/pin-gadgets --jq .object.sha") {
         if (options.branchExists) return `${C}\n`;
-        throw new Error("gh api failed: Not Found (HTTP 404)");
+        throw new Error("gh api failed: gh: Not Found (HTTP 404)");
       }
+      if (line.startsWith("api repos/knotum/docs/pulls?")) return JSON.stringify(options.pulls ?? []);
+      if (line === "api -X POST repos/knotum/docs/pulls --input -") return JSON.stringify(pull(8, COMMIT));
+      if (line === "api -X PATCH repos/knotum/docs/pulls/7 --input -") return JSON.stringify(pull(7, C));
       if (line.startsWith("api -X ")) return "{}";
-      if (line.startsWith("pr list ")) return JSON.stringify(options.pulls ?? []);
-      if (line.startsWith("pr create ")) return "Creating pull request\nhttps://github.com/knotum/docs/pull/8\n";
-      if (line.startsWith("pr edit ")) return "";
-      if (line.startsWith("pr view ")) return "https://github.com/knotum/docs/pull/7\n";
       throw new Error(`unexpected call: ${line}`);
     };
     return { run, calls };
   }
+  const site = (run: GitHubCli) => new GitHubSite("knotum/docs", run);
 
   it("reads the default branch and its pin file", async () => {
     const { run, calls } = cli();
 
-    expect(await new GitHubSite("knotum/docs", run).base()).toEqual({
+    expect(await site(run).base()).toEqual({
       commit: BASE,
       pins: pinFile({ commit: A, version: "0.1.0" }),
     });
@@ -445,38 +468,56 @@ describe("GitHubSite", () => {
     );
   });
 
-  it("finds the open pin pull request of this repository and ignores forks", async () => {
-    const fork = { number: 5, url: "https://github.com/knotum/docs/pull/5", headRefOid: C, isCrossRepository: true };
-    const own = { number: 7, url: "https://github.com/knotum/docs/pull/7", headRefOid: B, isCrossRepository: false };
+  it("fails when the default branch has no pin file or cannot be read", async () => {
+    const contents = "api repos/knotum/docs/contents/";
 
-    expect(await new GitHubSite("knotum/docs", cli({ pulls: [fork] }).run).openPullRequest("pin-gadgets")).toBeUndefined();
-    const { run, calls } = cli({ pulls: [fork, own] });
-    expect(await new GitHubSite("knotum/docs", run).openPullRequest("pin-gadgets")).toEqual({
+    await expect(site(cli({ failures: { [contents]: "Not Found (HTTP 404)" } }).run).base()).rejects.toThrow(
+      "knotum/docs has no product-docs.json on its default branch.",
+    );
+    await expect(site(cli({ failures: { [contents]: "Bad Gateway (HTTP 502)" } }).run).base()).rejects.toThrow(
+      "HTTP 502",
+    );
+  });
+
+  it("finds the open pin pull request of this repository and ignores forks", async () => {
+    const fork = pull(5, C, "knotum/docs-fork");
+
+    expect(await site(cli({ pulls: [fork] }).run).openPullRequest("pin-gadgets")).toBeUndefined();
+    const { run, calls } = cli({ pulls: [fork, pull(7, B)] });
+    expect(await site(run).openPullRequest("pin-gadgets")).toEqual({
       number: 7,
       url: "https://github.com/knotum/docs/pull/7",
       pins: pinFile({ commit: A, version: "0.1.0" }),
     });
-    expect(calls[0]?.args).toBe(
-      "pr list --repo knotum/docs --head pin-gadgets --state open --json number,url,headRefOid,isCrossRepository",
-    );
-    expect(calls[1]?.args).toContain(`?ref=${B}`);
+    expect(calls[1]?.args).toBe("api repos/knotum/docs/pulls?state=open&base=trunk&head=knotum:pin-gadgets");
+    expect(calls[2]?.args).toContain(`?ref=${B}`);
+  });
+
+  it("treats a proposal as unreadable only when its pin file does not exist", async () => {
+    const contents = "api repos/knotum/docs/contents/";
+    const missing = cli({ pulls: [pull(7, B)], failures: { [contents]: "Not Found (HTTP 404)" } });
+    const unavailable = cli({ pulls: [pull(7, B)], failures: { [contents]: "Bad Gateway (HTTP 502)" } });
+
+    expect(await site(missing.run).openPullRequest("pin-gadgets")).toMatchObject({ number: 7, pins: undefined });
+    // An answer that did not arrive must not let an older release replace the proposal.
+    await expect(site(unavailable.run).openPullRequest("pin-gadgets")).rejects.toThrow("HTTP 502");
   });
 
   it("commits through the API without an author, creates the branch and opens the pull request", async () => {
     const { run, calls } = cli();
 
-    const url = await new GitHubSite("knotum/docs", run).publish(change);
+    const url = await site(run).publish(change);
 
     expect(url).toBe("https://github.com/knotum/docs/pull/8");
     expect(calls.map((call) => call.args)).toEqual([
       `api repos/knotum/docs/git/commits/${BASE} --jq .tree.sha`,
       "api -X POST repos/knotum/docs/git/trees --input -",
       "api -X POST repos/knotum/docs/git/commits --input -",
-      `api repos/knotum/docs/git/commits/${"3".repeat(40)} --jq .verification.verified`,
+      `api repos/knotum/docs/git/commits/${COMMIT} --jq .verification.verified`,
       "api repos/knotum/docs/git/ref/heads/pin-gadgets --jq .object.sha",
       "api -X POST repos/knotum/docs/git/refs --input -",
       "api repos/knotum/docs --jq .default_branch",
-      "pr create --repo knotum/docs --base trunk --head pin-gadgets --title chore: pin gadgets 0.2.0 --body-file -",
+      "api -X POST repos/knotum/docs/pulls --input -",
     ]);
     expect(JSON.parse(calls[1]!.input!)).toEqual({
       base_tree: "1".repeat(40),
@@ -488,31 +529,55 @@ describe("GitHubSite", () => {
       tree: "2".repeat(40),
       parents: [BASE],
     });
-    expect(JSON.parse(calls[5]!.input!)).toEqual({ ref: "refs/heads/pin-gadgets", sha: "3".repeat(40) });
-    expect(calls[7]!.input).toBe("Body\n");
+    expect(JSON.parse(calls[5]!.input!)).toEqual({ ref: "refs/heads/pin-gadgets", sha: COMMIT });
+    expect(JSON.parse(calls[7]!.input!)).toEqual({
+      title: "chore: pin gadgets 0.2.0",
+      body: "Body\n",
+      head: "pin-gadgets",
+      base: "trunk",
+    });
   });
 
-  it("moves an existing branch in one step and updates the open pull request", async () => {
+  it("updates the open pull request first and then moves the branch in one step", async () => {
     const { run, calls } = cli({ branchExists: true });
 
-    const url = await new GitHubSite("knotum/docs", run).publish({ ...change, pullRequest: 7 });
+    const url = await site(run).publish({ ...change, pullRequest: 7 });
 
     expect(url).toBe("https://github.com/knotum/docs/pull/7");
-    expect(calls.slice(5).map((call) => call.args)).toEqual([
+    expect(calls.slice(4).map((call) => call.args)).toEqual([
+      "api -X PATCH repos/knotum/docs/pulls/7 --input -",
+      "api repos/knotum/docs/git/ref/heads/pin-gadgets --jq .object.sha",
       "api -X PATCH repos/knotum/docs/git/refs/heads/pin-gadgets --input -",
-      "pr edit 7 --repo knotum/docs --title chore: pin gadgets 0.2.0 --body-file -",
-      "pr view 7 --repo knotum/docs --json url --jq .url",
     ]);
-    expect(JSON.parse(calls[5]!.input!)).toEqual({ sha: "3".repeat(40), force: true });
+    expect(JSON.parse(calls[4]!.input!)).toEqual({ title: "chore: pin gadgets 0.2.0", body: "Body\n" });
+    expect(JSON.parse(calls[6]!.input!)).toEqual({ sha: COMMIT, force: true });
+  });
+
+  it("leaves the branch on the old proposal when the pull request cannot be updated", async () => {
+    // The next run then sees the old proposal and starts over.
+    const { run, calls } = cli({
+      branchExists: true,
+      failures: { "api -X PATCH repos/knotum/docs/pulls/7": "Bad Gateway (HTTP 502)" },
+    });
+
+    await expect(site(run).publish({ ...change, pullRequest: 7 })).rejects.toThrow("HTTP 502");
+    expect(calls.some((call) => call.args.includes("git/refs"))).toBe(false);
+  });
+
+  it("fails when it cannot tell whether the branch exists", async () => {
+    const { run, calls } = cli({
+      failures: { "api repos/knotum/docs/git/ref/heads/pin-gadgets": "Bad Gateway (HTTP 502)" },
+    });
+
+    await expect(site(run).publish(change)).rejects.toThrow("HTTP 502");
+    expect(calls.some((call) => call.args.includes("git/refs"))).toBe(false);
   });
 
   it("leaves the branch alone when GitHub did not sign the commit", async () => {
     const { run, calls } = cli({ verified: false });
 
-    await expect(new GitHubSite("knotum/docs", run).publish(change)).rejects.toThrow(
-      "GitHub did not sign the pin commit",
-    );
-    expect(calls.some((call) => /refs|pr /.test(call.args))).toBe(false);
+    await expect(site(run).publish(change)).rejects.toThrow("GitHub did not sign the pin commit");
+    expect(calls.some((call) => /refs|pulls/.test(call.args))).toBe(false);
   });
 });
 
@@ -569,16 +634,57 @@ describe("the pin command", () => {
     });
   });
 
-  it("exits with 1 for a refused release and keeps the message on one line", async () => {
-    const result = await run(["--repository", "knotum/nope\n::error::x", "--version", "0.2.0", "--commit", B], {
+  it("exits with 1 for a refused release and does not repeat a malformed value", async () => {
+    for (const repository of ["knotum/nope\n::error::x", "knotum/x ##[add-mask]pin", "[a](https://example.com)/b"]) {
+      const result = await run(["--repository", repository, "--version", "0.2.0", "--commit", B], {
+        github: github({}),
+      });
+
+      expect(result).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: "error: The repository must be a GitHub owner/name such as knotum/sheetsmith.\n",
+      });
+    }
+
+    const unknown = await run(["--repository", "knotum/nope", "--version", "0.2.0", "--commit", B], {
       github: github({}),
     });
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("knotum/nope is not a product in product-docs.json.");
+  });
 
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toBe(
-      "error: knotum/nope\\u000a::error::x is not a product in product-docs.json. Add it there in a reviewed change first.\n",
-    );
+  it("writes the result to the step summary of a workflow run", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "product-docs-summary-"));
+    const summary = join(directory, "summary.md");
+    const { execFile } = await import("node:child_process");
+    const { fileURLToPath } = await import("node:url");
+
+    try {
+      const code = await new Promise((resolve) =>
+        execFile(
+          process.execPath,
+          [fileURLToPath(new URL("../../src/lib/product-docs/pin-cli.ts", import.meta.url))],
+          {
+            env: {
+              ...process.env,
+              GITHUB_STEP_SUMMARY: summary,
+              GITHUB_REPOSITORY: "knotum/docs",
+              RELEASE_REPOSITORY: "not a repository",
+            },
+          },
+          (failure) => resolve(failure?.code ?? 0),
+        ),
+      );
+
+      // The notice is refused before anything is asked of GitHub.
+      expect(code).toBe(1);
+      expect(await readFile(summary, "utf8")).toBe(
+        "error: The repository must be a GitHub owner/name such as knotum/sheetsmith.\n\n",
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("exits with 2 for unknown options, a missing site repository and other failures", async () => {
@@ -628,5 +734,7 @@ describe("the pin workflow", () => {
       expect(line).toMatch(/^\s+(RELEASE_[A-Z]+|group): /);
     }
     expect(workflow).toContain("run: node src/lib/product-docs/pin-cli.ts\n");
+    // A waiting notice is queued, never cancelled by a newer one.
+    expect(workflow).toMatch(/concurrency:\n {2}group: pin-.*\n {2}queue: max\n/);
   });
 });

@@ -31,9 +31,10 @@ permissions:
   contents: read
 
 # One run per product at a time, so two notices never race for the pin branch.
+# Waiting runs queue up. By default a newer run would cancel the one that waits.
 concurrency:
   group: pin-${{ github.event.client_payload.repository || inputs.repository }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   pin:

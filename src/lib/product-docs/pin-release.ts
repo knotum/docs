@@ -72,6 +72,9 @@ export type PinOutcome =
     };
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
+/** GitHub `owner/name`. The value ends up in messages, so nothing else passes. */
+const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+const MAX_LENGTH = 100;
 
 /** Checks the form of a notice. Says nothing about whether it is true. */
 export function parseNotice(input: {
@@ -81,10 +84,15 @@ export function parseNotice(input: {
 }): ReleaseNotice {
   const { repository, version, commit } = input;
 
-  if (typeof repository !== "string" || repository === "") {
-    throw new PinError("The notice names no repository.");
+  // A refused value is not repeated: it is untrusted and ends up in logs.
+  if (
+    typeof repository !== "string" ||
+    repository.length > MAX_LENGTH ||
+    !REPOSITORY.test(repository)
+  ) {
+    throw new PinError("The repository must be a GitHub owner/name such as knotum/sheetsmith.");
   }
-  if (typeof version !== "string" || !isVersion(version)) {
+  if (typeof version !== "string" || version.length > MAX_LENGTH || !isVersion(version)) {
     throw new PinError(
       'The version must be a semantic version such as 0.1.0, without a leading "v".',
     );
