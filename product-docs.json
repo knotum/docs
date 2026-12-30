@@ -2,7 +2,8 @@
   "products": [
     {
       "repository": "knotum/sheetsmith",
-      "commit": "b7e40dcffc95266d26f7f246e0429badcf738ca4"
+      "commit": "b98b31cea7d155ecffc0280926eb034dada57390",
+      "version": "0.1.0"
     }
   ]
 }
