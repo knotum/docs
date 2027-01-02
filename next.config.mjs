@@ -17,23 +17,28 @@ const config = {
   reactStrictMode: true,
   // A self-contained server in .next/standalone, which the Dockerfile copies.
   output: "standalone",
+  async redirects() {
+    return [{ source: "/en/:path*", destination: "/:path*", permanent: true }];
+  },
   async rewrites() {
     if (!products) return [];
 
     return [
-      // Markdown of the entry page, such as /sheetsmith.md
-      {
-        source: `/:product(${products}).md`,
-        destination: "/llms.mdx/:product.md",
-      },
-      {
-        source: `/:product(${products})/:path*.md`,
-        destination: "/llms.mdx/:product/:path*.md",
-      },
-      {
-        source: `/:product(${products})/:file(llms|llms-full).txt`,
-        destination: "/llms.mdx/:product/:file.txt",
-      },
+      { source: "/de/:file(llms|llms-full).txt", destination: "/llms.mdx/de/:file.txt" },
+      ...["", "/de"].flatMap((prefix) => [
+        {
+          source: `${prefix}/:product(${products}).md`,
+          destination: `/llms.mdx${prefix}/:product.md`,
+        },
+        {
+          source: `${prefix}/:product(${products})/:path*.md`,
+          destination: `/llms.mdx${prefix}/:product/:path*.md`,
+        },
+        {
+          source: `${prefix}/:product(${products})/:file(llms|llms-full).txt`,
+          destination: `/llms.mdx${prefix}/:product/:file.txt`,
+        },
+      ]),
     ];
   },
   async headers() {

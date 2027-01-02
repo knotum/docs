@@ -5,7 +5,7 @@ import { formatDiagnostic, singleLine, type Diagnostic } from "./diagnostics.ts"
 import { GitSnapshot, githubRepositoryOf, workTreeProblem } from "./git-snapshot.ts";
 import { ambiguousLabels, generateSite, writeSite } from "./generate.ts";
 import { importProducts, type ImportResult } from "./import.ts";
-import { validateRelease, type ValidationResult } from "./importer.ts";
+import { validateRelease, type ValidatedRelease, type ValidationResult } from "./importer.ts";
 import { productSlugFromRepository } from "./navigation.ts";
 import { SITE_NAME, SITE_ORIGIN } from "./site-url.ts";
 import type { RepositorySnapshot } from "./snapshot.ts";
@@ -230,6 +230,10 @@ function readSources(pairs: readonly string[], cwd: string): Map<string, string>
   return sources;
 }
 
+function publicationPaths({ product, de }: ValidatedRelease): string {
+  return de ? `/${product} and /de/${product}` : `/${product}`;
+}
+
 /** Formats the findings of an import by product, with a summary. */
 export function importTextReport(result: ImportResult): string {
   const lines: string[] = [];
@@ -256,7 +260,7 @@ export function importTextReport(result: ImportResult): string {
   for (const { pin, release } of result.products) {
     const version = pin.version ? ` (version ${pin.version})` : "";
     lines.push(
-      `Imported ${pin.repository} at ${pin.commit.slice(0, 12)}${version}: ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under /${release.product}.`,
+      `Imported ${pin.repository} at ${pin.commit.slice(0, 12)}${version}: ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under ${publicationPaths(release)}.`,
     );
   }
   if (result.products.length === 0) lines.push("No products are pinned.");
@@ -308,7 +312,7 @@ export function textReport(
   const { release } = result;
   if (lines.length > 0) lines.push("");
   lines.push(
-    `Valid: ${where} publishes ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under /${release.product}.`,
+    `Valid: ${where} publishes ${plural(release.pages.length, "page")} and ${plural(release.assets.length, "asset")} under ${publicationPaths(release)}.`,
     ...release.pages.map(
       // Titles come from the product and must not reach a terminal raw.
       (page) =>

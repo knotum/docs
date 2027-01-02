@@ -16,8 +16,10 @@ pnpm dev
 `pnpm dev` first imports the pinned product documentation, which needs Git
 and access to github.com the first time.
 
-Open [localhost:3000](http://localhost:3000).
-You should see the documentation home page with one card per product.
+Open the [English](http://localhost:3000) or [German](http://localhost:3000/de)
+home page. Both link to the first Sheetsmith worksheet, installation,
+topic guides and any other pinned products. Each guide offers a language
+switch when the pinned release contains both versions.
 
 ## Edit a page
 
@@ -27,8 +29,10 @@ pages, navigation, search index, Markdown and AI exports from the pinned
 commit. The generated files in `content/` and `public/*/assets/` are ignored
 by Git and replaced by every import, so do not edit them.
 
-To change a page, edit it in the product repository. To see the change here
-before it is released, [build with a local commit](#build-with-a-local-commit).
+Edit English guides in the product repository's `docs/public/` and German
+guides under `docs/public/de/` at matching paths. Both languages use the
+same page list. To preview changes before a release,
+[build with a local commit](#build-with-a-local-commit).
 
 ## Checks
 
@@ -48,6 +52,8 @@ Each product repository is the source of truth for its user documentation.
 Site configuration belongs in this repository.
 [The specification](docs/specs/product-documentation.md) describes what a
 product repository provides and how the site publishes it.
+See the [English and German guide](docs/specs/internationalization.md)
+for the manifest format, language links and how to verify both versions.
 
 ## Pin a product
 

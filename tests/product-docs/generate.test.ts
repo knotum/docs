@@ -95,6 +95,78 @@ describe("generateSite", () => {
     });
   });
 
+  it("uses the same page list for German navigation, links and exports", async () => {
+    const widgets = await product("knotum/widgets", {
+      "docs/public/manifest.json": JSON.stringify({
+        title: "Widgets",
+        description: "Build a widget.",
+        de: {
+          description: "Baue ein Widget.",
+          labels: { Start: "Einstieg", Guides: "Anleitungen", Tools: "Werkzeuge" },
+        },
+        pages: [
+          { page: "index.md", title: "Start" },
+          { group: "Guides", pages: ["setup.md", "extras.md"] },
+          { group: "English only", pages: ["notes.md"] },
+          { folder: "tools", title: "Tools", pages: ["drill.md"] },
+          { folder: "other", title: "Other", pages: ["appendix.md"] },
+        ],
+      }),
+      "docs/public/index.md": "# Welcome\n\n[Next][next]\n\n[next]: setup.md\n",
+      "docs/public/setup.md": "# Setup\n",
+      "docs/public/extras.md": "# Extras\n",
+      "docs/public/notes.md": "# Notes\n",
+      "docs/public/tools/drill.md": "# Drill\n",
+      "docs/public/other/appendix.md": "# Appendix\n",
+      "docs/public/de/index.md": "# Willkommen\n\n[Weiter][next]\n\n[next]: setup.md#gerät\n",
+      "docs/public/de/setup.md": "# Einrichtung\n\n## Gerät\n\n[Vorlage](../assets/example.yaml)\n",
+      "docs/public/de/tools/drill.md": "# Bohrer\n\n[Zusatz (EN)](../../extras.md)\n",
+      "docs/public/de/unlisted.md": "# Entwurf\n",
+      "docs/public/assets/example.yaml": "widget: example\n",
+    });
+    const result = generateSite([widgets, gadgets], site);
+    if (!result.ok) throw new Error(JSON.stringify(result.findings));
+
+    const output = result.files;
+    const root = "content/docs/de/widgets";
+    const exports = "content/export/de";
+    expect(JSON.parse(output.get(`${root}/meta.json`) as string)).toEqual({
+      root: true,
+      title: "Widgets",
+      description: "Baue ein Widget.",
+      pages: ["./index.md", "---Anleitungen---", "./setup.md", "./tools"],
+    });
+    expect(JSON.parse(output.get(`${root}/tools/meta.json`) as string)).toEqual({
+      title: "Werkzeuge",
+      pages: ["./drill.md"],
+    });
+    expect(output.has(`${root}/other/meta.json`)).toBe(false);
+    expect(output.has(`${root}/unlisted.md`)).toBe(false);
+    expect(output.get(`${root}/index.md`)).toContain('navigationTitle: "Einstieg"');
+    expect(output.get(`${root}/index.md`)).toContain('"path":"docs/public/de/index.md"');
+    expect(output.get(`${root}/index.md`)).toContain("[next]: /de/widgets/setup#gerät");
+    expect(output.get(`${root}/tools/drill.md`)).toContain("[Zusatz (EN)](/widgets/extras)");
+    expect(output.get(`${root}/setup.md`)).toContain("[Vorlage](/widgets/assets/example.yaml)");
+    expect(output.has("public/widgets/assets/example.yaml")).toBe(true);
+    expect(output.has("public/de/widgets/assets/example.yaml")).toBe(false);
+
+    expect(output.get(`${exports}/widgets.md`)).toContain(
+      "https://docs.example.com/de/widgets/setup",
+    );
+    expect(output.get(`${exports}/llms.txt`)).toContain("/de/widgets/llms.txt");
+    expect(output.get(`${exports}/llms.txt`)).not.toContain("gadgets");
+    expect(output.get(`${exports}/widgets/llms.txt`)).toContain(
+      "[Bohrer](https://docs.example.com/de/widgets/tools/drill)",
+    );
+    expect(output.get(`${exports}/llms-full.txt`)).toBe(
+      output.get(`${exports}/widgets/llms-full.txt`),
+    );
+    expect(output.get(`${exports}/llms-full.txt`)).toContain("# Willkommen");
+    expect(output.get(`${exports}/llms-full.txt`)).not.toContain("# Welcome");
+    expect(output.get("content/export/llms-full.txt")).not.toContain("# Willkommen");
+    expect(output.get("content/export/widgets/llms.txt")).toContain("[Notes]");
+  });
+
   it("tells a page from the folder of the same name in the sidebar", async () => {
     const widgets = await product("knotum/widgets", {
       "docs/public/manifest.json": JSON.stringify({

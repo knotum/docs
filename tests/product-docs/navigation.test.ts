@@ -49,6 +49,8 @@ describe("productSlugFromRepository", () => {
     "knotum/docs.v2",
     "knotum/og",
     "knotum/health",
+    "knotum/en",
+    "knotum/de",
     "knotum/a/b",
     "knotum/",
   ])("rejects %s", (repository) => {
@@ -57,6 +59,38 @@ describe("productSlugFromRepository", () => {
 });
 
 describe("planPublication", () => {
+  it("only imports translations when the manifest opts in and has a German entry page", () => {
+    const original = manifest(["index.md", "notes.md"]);
+    const en = publicFiles("index.md", "notes.md");
+    const both = publicFiles("index.md", "notes.md", "de/index.md");
+    const english = planPublication(original, "widgets", both);
+    if (!english.ok) throw new Error(messages(english));
+    expect(english.plan.pages.map((p) => p.url)).toEqual(["/widgets", "/widgets/notes"]);
+
+    const de = { description: "Widgets bauen.", labels: new Map<string, string>() };
+    const missing = planPublication({ ...original, de }, "widgets", en);
+    expect(codes(missing)).toEqual(["page/missing"]);
+    expect(messages(missing)).toContain("docs/public/de/index.md");
+    const colliding = manifest(["index.md", { folder: "de", title: "DE", pages: ["index.md"] }]);
+    expect(codes(planPublication({ ...colliding, de }, "widgets", both))).toContain(
+      "manifest/reserved-folder",
+    );
+  });
+
+  it("applies the regular file requirement to translated pages", () => {
+    const original = manifest(["index.md", "notes.md"]);
+    const de = { description: "Widgets bauen.", labels: new Map<string, string>() };
+    const snapshot = new FileIndex([
+      { path: "docs/public/index.md", kind: "file", size: 1 },
+      { path: "docs/public/notes.md", kind: "file", size: 1 },
+      { path: "docs/public/de/index.md", kind: "file", size: 1 },
+      { path: "docs/public/de/notes.md", kind: "symlink", size: 0 },
+    ]);
+    const invalid = planPublication({ ...original, de }, "widgets", snapshot);
+    expect(codes(invalid)).toEqual(["page/not-regular-file"]);
+    expect(messages(invalid)).toContain("docs/public/de/notes.md");
+  });
+
   it("maps the specification example to URLs and navigation", () => {
     const result = planPublication(
       manifest([

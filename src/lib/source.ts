@@ -3,6 +3,9 @@ import { loader } from "fumadocs-core/source";
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { z } from "zod";
+import { i18n } from "./i18n";
+import { withoutLocale, type Locale } from "./product-docs/locale";
+import { healthReport } from "./health";
 import { docsRoute } from "./shared";
 
 // `content/docs` is generated from the pinned product documentation by
@@ -30,6 +33,7 @@ const docs = defineDocs({
 // See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader(docs.toFumadocsSource(), {
   baseUrl: docsRoute,
+  i18n,
   plugins: ({ typedPlugin }) => [
     typedPlugin({
       transformPageTree: {
@@ -55,14 +59,19 @@ export const source = loader(docs.toFumadocsSource(), {
 });
 
 /** The products of the site: the root folders of the page tree. */
-export function getProducts(): { name: string; description?: string; url: string }[] {
-  return source.getPageTree().children.flatMap((node) => {
+export function getProducts(locale: Locale) {
+  const { products } = healthReport();
+  return source.getPageTree(locale).children.flatMap((node) => {
     if (node.type !== "folder" || !node.root) return [];
     const url = productEntryUrl(node);
     if (url === undefined) return [];
+    const slug = withoutLocale(url).split("/")[1];
 
     return [
       {
+        children: node.children,
+        slug,
+        version: products.find((pin) => pin.repository.split("/")[1] === slug)?.version,
         name: typeof node.name === "string" ? node.name : "",
         description: typeof node.description === "string" ? node.description : undefined,
         url,
@@ -79,5 +88,5 @@ export function productEntryUrl(folder: Folder): string | undefined {
   const pages = [folder.index, ...folder.children].flatMap((node) =>
     node?.type === "page" ? [node.url] : [],
   );
-  return pages.find((url) => /^\/[^/]+$/.test(url.slice(docsRoute.length))) ?? pages[0];
+  return pages.find((url) => /^\/[^/]+$/.test(withoutLocale(url))) ?? pages[0];
 }

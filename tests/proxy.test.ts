@@ -19,6 +19,18 @@ function rewritten(path: string, accept = "text/markdown"): string | undefined {
 }
 
 describe("the Markdown negotiation", () => {
+  it("keeps the language prefix when negotiating German pages", () => {
+    expect(rewritten("/de/gadgets")).toBe("/llms.mdx/de/gadgets.md");
+    expect(rewritten("/de/gadgets/release-0.1")).toBe("/llms.mdx/de/gadgets/release-0.1.md");
+    expect(rewritten("/de/gadgets/tools/drill/")).toBe("/llms.mdx/de/gadgets/tools/drill.md");
+    expect(rewritten("/de/gadgets", "text/html")).toBeUndefined();
+    expect(rewritten("/de/gadgets/assets/manual.pdf")).toBeUndefined();
+    expect(rewritten("/de/gadgets/tools/drill.md")).toBeUndefined();
+    expect(rewritten("/de/gadgets/llms-full.txt")).toBeUndefined();
+    expect(rewritten("/de/llms.txt")).toBeUndefined();
+    expect(rewritten("/de/unknown")).toBeUndefined();
+  });
+
   it("answers a page with its Markdown when the client prefers Markdown", () => {
     expect(rewritten(`/${product}`)).toBe(`/llms.mdx/${product}.md`);
     expect(rewritten(`/${product}/`)).toBe(`/llms.mdx/${product}.md`);

@@ -39,7 +39,14 @@ export type ManifestEntry = ManifestPage | ManifestGroup | ManifestFolder;
 export interface Manifest {
   readonly title: string;
   readonly description: string;
+  readonly de?: GermanNavigation;
   readonly entries: readonly ManifestEntry[];
+}
+
+export interface GermanNavigation {
+  readonly description: string;
+  /** Only the labels written in the manifest. Page titles come from each H1. */
+  readonly labels: ReadonlyMap<string, string>;
 }
 
 export type ManifestResult =
@@ -84,16 +91,42 @@ export function parseManifest(
     return { ok: false, diagnostics };
   }
 
-  checkKeys(data, ["title", "description", "pages"], "manifest", report);
+  checkKeys(data, ["title", "description", "pages", "de"], "manifest", report);
   const title = readText(data, "title", "manifest", report);
   const description = readText(data, "description", "manifest", report);
   const entries = readEntries(data.pages, "pages", "folder", report, 0);
+  const de = "de" in data ? readGerman(data.de, report) : undefined;
 
   if (diagnostics.length > 0 || !title || !description || !entries) {
     return { ok: false, diagnostics };
   }
 
-  return { ok: true, manifest: { title, description, entries } };
+  return { ok: true, manifest: { title, description, entries, ...(de && { de }) } };
+}
+
+function readGerman(value: unknown, report: Report): GermanNavigation | undefined {
+  if (!isObject(value)) {
+    report("manifest/invalid-type", "manifest.de must be an object.");
+    return;
+  }
+  checkKeys(value, ["description", "labels"], "manifest.de", report);
+  const description = readText(value, "description", "manifest.de", report);
+  const labels = new Map<string, string>();
+  if ("labels" in value) {
+    if (!isObject(value.labels)) {
+      report("manifest/invalid-type", "manifest.de.labels must be an object.");
+      return;
+    }
+    for (const key of Object.keys(value.labels)) {
+      if (key.replace(INVISIBLE, "") === "" || UNSAFE_LABEL.test(key) || !key.isWellFormed()) {
+        report("manifest/invalid-text", "manifest.de.labels keys must be single-line navigation labels.");
+        continue;
+      }
+      const label = readText(value.labels, key, "manifest.de.labels", report);
+      if (label) labels.set(key, label);
+    }
+  }
+  return description ? { description, labels } : undefined;
 }
 
 type Report = (code: string, message: string) => void;

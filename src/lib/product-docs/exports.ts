@@ -1,9 +1,11 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { localeOf, type Locale } from "./locale.ts";
 import type { ValidatedRelease } from "./importer.ts";
 
 /** A product with the export text of each page, in manifest order. */
 export interface ExportedProduct {
   readonly release: ValidatedRelease;
+  readonly base: string;
   /** Export Markdown by page URL. */
   readonly pages: ReadonlyMap<string, string>;
 }
@@ -40,12 +42,13 @@ export function closeOpenFence(text: string): string {
 export function siteIndex(
   products: readonly ExportedProduct[],
   site: { readonly name: string; readonly origin: string },
+  locale: Locale,
 ): string {
-  const lines = [`# ${site.name}`, "", "## Products", ""];
+  const lines = [`# ${site.name}`, "", locale === "de" ? "## Produkte" : "## Products", ""];
 
-  for (const { release } of products) {
+  for (const { release, base } of products) {
     lines.push(
-      `- [${label(release.title)}](${site.origin}/${release.product}/llms.txt): ${release.description}`,
+      `- [${label(release.title)}](${site.origin}${base}/llms.txt): ${release.description}`,
     );
   }
   return `${lines.join("\n")}\n`;
@@ -53,15 +56,16 @@ export function siteIndex(
 
 /** A product index: its full text and its pages in manifest order. */
 export function productIndex(product: ExportedProduct, origin: string): string {
-  const { release } = product;
+  const { release, base } = product;
+  const german = localeOf(base) === "de";
   const lines = [
     `# ${release.title}`,
     "",
     `> ${release.description}`,
     "",
-    `- [Full text](${origin}/${release.product}/llms-full.txt)`,
+    `- [${german ? "Volltext" : "Full text"}](${origin}${base}/llms-full.txt)`,
     "",
-    "## Pages",
+    german ? "## Seiten" : "## Pages",
     "",
     ...release.pages.map((page) => `- [${label(page.title)}](${origin}${page.url})`),
   ];

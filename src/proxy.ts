@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMarkdownPreferred } from "fumadocs-core/negotiation";
+import { withoutLocale } from "./lib/product-docs/locale";
 import pins from "../product-docs.json";
 
 /** URL prefixes of the pinned products, such as `sheetsmith`. */
@@ -24,7 +25,7 @@ export const config = {
  */
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const [, product, section, file] = pathname.split("/");
+  const [, product, section, file] = withoutLocale(pathname).split("/");
 
   if (
     !product ||

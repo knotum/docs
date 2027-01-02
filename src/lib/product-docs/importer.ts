@@ -16,7 +16,7 @@ import {
   type ListedPage,
   type ResolvedLink,
 } from "./links.ts";
-import { parseManifest } from "./manifest.ts";
+import { parseManifest, type GermanNavigation } from "./manifest.ts";
 import {
   analyzePage,
   headingIds,
@@ -63,6 +63,7 @@ export interface ValidatedRelease {
   readonly commit: string;
   readonly title: string;
   readonly description: string;
+  readonly de?: GermanNavigation;
   /** Pages in manifest order. */
   readonly pages: readonly ValidatedPage[];
   readonly navigation: readonly NavigationNode[];
@@ -246,6 +247,7 @@ export async function validateRelease(
       commit: snapshot.commit,
       title: plan.title,
       description: plan.description,
+      ...(plan.de && { de: plan.de }),
       pages,
       navigation: plan.navigation,
       assets: assets.assets,

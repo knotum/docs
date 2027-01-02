@@ -48,7 +48,7 @@ export function renderSitePage(
   release: ValidatedRelease,
   origin: string,
 ): string {
-  const isEntry = page.url === `/${release.product}`;
+  const isEntry = page.publicPath === "index.md";
   const frontmatter: PageFrontmatter = {
     title: page.title,
     ...(isEntry ? { description: release.description } : {}),

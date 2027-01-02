@@ -49,6 +49,13 @@ The manifest provides the product `title`, a short `description` and an ordered
 and maps the manifest to a Fumadocs root folder. Product repositories need
 no Fumadocs metadata files or frontmatter.
 
+An optional `de` object enables [German guides](internationalization.md).
+It supplies a required `description` and optional `labels` for the navigation.
+The same `pages` array selects files at matching paths under `docs/public/de/`.
+The German entry page is required when the product opts in. Other translations
+appear when present. Both languages share one release pin and one assets
+directory.
+
 | Entry in `pages`                                            | Navigation                         | Path resolution                   |
 | ----------------------------------------------------------- | ---------------------------------- | --------------------------------- |
 | `"commands.md"`                                             | Use the first H1 as the label      | Resolve in the current folder     |
@@ -66,6 +73,8 @@ a title, even when the manifest supplies a navigation label.
 
 Remove the `.md` extension from page URLs. An `index.md` page maps to its
 parent URL. Include the product's `index.md` in the manifest as its entry point.
+Reserve `en` and `de` as top-level language prefixes. English URLs stay
+unprefixed. German URLs start with `/de/`, such as `/de/sheetsmith/commands`.
 
 ### Nested folder example
 
@@ -165,8 +174,10 @@ Use absolute published asset URLs for images and downloads. Keep pinned
 GitHub links and external HTTPS links intact.
 
 Reference-style links keep their labels. Reject an import in which two pages
-define the same label with different destinations, because a reader of a
-full-text export follows the first definition for both pages.
+in the same language define the same label with different destinations,
+because a reader of a full-text export follows the first definition for both
+pages. Each language has its own product and site exports. German indexes and
+full texts live under `/de/` and include only published German pages.
 
 Apply these rules to all product and site exports.
 
@@ -290,7 +301,7 @@ release, revert the pin.
 
 ## Pilot acceptance checks
 
-- Build the site with Sheetsmith pinned. Confirm that the five listed pages
+- Build the site with Sheetsmith pinned. Confirm that all listed pages
   are imported, the entry page has one heading, the sidebar uses its label and
   each page appears once in the product index. Check that developer guides
   remain external links.
