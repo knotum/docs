@@ -4,8 +4,9 @@ import { error, type Diagnostic } from "./diagnostics.ts";
 import { fullText, productIndex, siteIndex, type ExportedProduct } from "./exports.ts";
 import type { ImportedProduct } from "./import.ts";
 import type { ValidatedRelease } from "./importer.ts";
+import { locales, localeOf, localizedPath, type Locale } from "./locale.ts";
 import type { NavigationNode } from "./navigation.ts";
-import { PAGE_EXTENSION } from "./policy.ts";
+import { PAGE_EXTENSION, PUBLIC_DIRECTORY } from "./policy.ts";
 import { exportDefinitions, renderExportPage, renderSitePage } from "./render.ts";
 
 /** Pages and navigation that the site compiles, by product. */
@@ -47,45 +48,53 @@ export function generateSite(
   site: SiteIdentity,
 ): GenerateResult {
   const files: GeneratedFiles = new Map();
-  const exported: ExportedProduct[] = [];
-
   for (const { release } of products) {
-    const pages = new Map<string, string>();
-
-    for (const page of release.pages) {
-      files.set(
-        `${CONTENT_DIRECTORY}/${release.product}/${page.publicPath}`,
-        renderSitePage(page, release, site.origin),
-      );
-
-      const text = renderExportPage(page, release, site.origin);
-      pages.set(page.url, text);
-      files.set(`${EXPORT_DIRECTORY}${page.url}${PAGE_EXTENSION}`, text);
-    }
-
-    for (const [folder, meta] of navigationFiles(release)) {
-      const path = [CONTENT_DIRECTORY, release.product, folder, "meta.json"]
-        .filter(Boolean)
-        .join("/");
-      files.set(path, `${JSON.stringify(meta, null, 2)}\n`);
-    }
-
     for (const asset of release.assets) {
-      files.set(
-        `${STATIC_DIRECTORY}/${release.product}/${asset.publicPath}`,
-        asset.content,
-      );
+      files.set(`${STATIC_DIRECTORY}/${release.product}/${asset.publicPath}`, asset.content);
+    }
+  }
+
+  for (const locale of locales) {
+    const exported: ExportedProduct[] = [];
+    for (const { release } of products) {
+      if (locale === "de" && !release.de) continue;
+      const edition = {
+        ...release,
+        description: locale === "de" && release.de ? release.de.description : release.description,
+        pages: release.pages.filter((page) => localeOf(page.url) === locale),
+      };
+      const base = localizedPath(locale, `/${release.product}`);
+      const pages = new Map<string, string>();
+
+      for (const page of edition.pages) {
+        files.set(
+          `${CONTENT_DIRECTORY}${base}/${page.publicPath}`,
+          renderSitePage(page, edition, site.origin),
+        );
+        const text = renderExportPage(page, edition, site.origin);
+        pages.set(page.url, text);
+        files.set(`${EXPORT_DIRECTORY}${page.url}${PAGE_EXTENSION}`, text);
+      }
+
+      for (const [folder, meta] of navigationFiles(edition, locale)) {
+        const path = [CONTENT_DIRECTORY + base, folder, "meta.json"].filter(Boolean).join("/");
+        files.set(path, `${JSON.stringify(meta, null, 2)}\n`);
+      }
+
+      const product = { release: edition, base, pages };
+      exported.push(product);
+      files.set(`${EXPORT_DIRECTORY}${base}/llms.txt`, productIndex(product, site.origin));
+      files.set(`${EXPORT_DIRECTORY}${base}/llms-full.txt`, fullText([product], site.origin));
     }
 
-    const product = { release, pages };
-    exported.push(product);
+    if (locale === "de" && !exported.length) continue;
     files.set(
-      `${EXPORT_DIRECTORY}/${release.product}/llms.txt`,
-      productIndex(product, site.origin),
+      EXPORT_DIRECTORY + localizedPath(locale, "/llms.txt"),
+      siteIndex(exported, site, locale),
     );
     files.set(
-      `${EXPORT_DIRECTORY}/${release.product}/llms-full.txt`,
-      fullText([product], site.origin),
+      EXPORT_DIRECTORY + localizedPath(locale, "/llms-full.txt"),
+      fullText(exported, site.origin),
     );
   }
 
@@ -94,9 +103,6 @@ export function generateSite(
     site.origin,
   );
   if (findings.length > 0) return { ok: false, findings };
-
-  files.set(`${EXPORT_DIRECTORY}/llms.txt`, siteIndex(exported, site));
-  files.set(`${EXPORT_DIRECTORY}/llms-full.txt`, fullText(exported, site.origin));
 
   return { ok: true, files };
 }
@@ -113,28 +119,34 @@ interface FolderMeta {
  * keyed by the folder path below the product. Groups become separators and
  * every item is listed, so the sidebar follows the manifest order.
  */
-function navigationFiles(release: ValidatedRelease): Map<string, FolderMeta> {
+function navigationFiles(release: ValidatedRelease, locale: Locale): Map<string, FolderMeta> {
   const metas = new Map<string, FolderMeta>();
-  const publicPaths = new Map(release.pages.map((page) => [page.sourcePath, page.publicPath]));
+  // Navigation nodes refer to the English original even in a translated tree.
+  const publicPaths = new Map(
+    release.pages.map((page) => [`${PUBLIC_DIRECTORY}/${page.publicPath}`, page.publicPath]),
+  );
+  const label = (name: string) => (locale === "de" ? (release.de?.labels.get(name) ?? name) : name);
 
   const itemsOf = (nodes: readonly NavigationNode[], folder: string): string[] =>
     nodes.flatMap((node): string[] => {
       switch (node.type) {
         case "page": {
           const path = publicPaths.get(node.sourcePath);
-          if (path === undefined) throw new Error(`${node.sourcePath} is not a listed page.`);
+          if (path === undefined) return [];
           // `./` marks a path, so no file name reads as other syntax. The
           // extension tells the page `tools.md` from the folder `tools`.
           return [`./${path.slice(folder ? folder.length + 1 : 0)}`];
         }
-        case "group":
-          return [`---${node.label}---`, ...itemsOf(node.children, folder)];
-        case "folder":
-          metas.set(node.path, {
-            title: node.label,
-            pages: itemsOf(node.children, node.path),
-          });
+        case "group": {
+          const children = itemsOf(node.children, folder);
+          return children.length ? [`---${label(node.label)}---`, ...children] : [];
+        }
+        case "folder": {
+          const children = itemsOf(node.children, node.path);
+          if (!children.length) return [];
+          metas.set(node.path, { title: label(node.label), pages: children });
           return [`./${node.path.slice(folder ? folder.length + 1 : 0)}`];
+        }
       }
     });
 
@@ -151,8 +163,8 @@ function navigationFiles(release: ValidatedRelease): Map<string, FolderMeta> {
  * Finds link labels that two pages define with different destinations, by
  * the product of the later page. Full-text exports join pages, and a reader
  * of the joined text follows the first definition of a label for every
- * page. The site joins every product, so the import checks all of them
- * together. A product can check its own pages before a release.
+ * page. The site joins every product in a language, so the import checks
+ * them together. A product can check its own pages before a release.
  */
 export function ambiguousLabels(
   releases: readonly ValidatedRelease[],
@@ -168,13 +180,12 @@ export function ambiguousLabels(
       const where = `${release.repository}:${page.sourcePath}`;
 
       for (const [label, href] of exportDefinitions(page, release, origin)) {
-        const earlier = first.get(label);
+        const key = `${localeOf(page.url)}:${label}`;
+        const earlier = first.get(key);
         if (!earlier) {
-          first.set(label, { href, where });
+          first.set(key, { href, where });
         } else if (earlier.href !== href) {
-          const occurrence = page.links.find(
-            (link) => link.occurrence.label === label,
-          )?.occurrence;
+          const occurrence = page.links.find((link) => link.occurrence.label === label)?.occurrence;
           diagnostics.push(
             error(
               "export/ambiguous-label",
@@ -221,4 +232,3 @@ export async function writeSite(files: GeneratedFiles, root: string): Promise<vo
     await writeFile(target, content);
   }
 }
-

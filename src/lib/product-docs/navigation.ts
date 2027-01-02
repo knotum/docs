@@ -1,4 +1,5 @@
 import { error, type Diagnostic } from "./diagnostics.ts";
+import { localizedPath } from "./locale.ts";
 import type { Manifest, ManifestEntry, ManifestPage } from "./manifest.ts";
 import {
   MANIFEST_PATH,
@@ -16,7 +17,7 @@ import type { FileIndex } from "./snapshot.ts";
 export interface PlannedPage {
   /** Repository-relative path, such as `docs/public/guides/index.md`. */
   readonly sourcePath: string;
-  /** Path relative to the public directory, such as `guides/index.md`. */
+  /** Path within a language, such as `guides/index.md`. */
   readonly publicPath: string;
   /** Site-relative URL, such as `/sheetsmith/guides`. */
   readonly url: string;
@@ -50,6 +51,7 @@ export interface PublicationPlan {
   readonly product: string;
   readonly title: string;
   readonly description: string;
+  readonly de?: Manifest["de"];
   readonly pages: readonly PlannedPage[];
   readonly navigation: readonly NavigationNode[];
 }
@@ -143,6 +145,9 @@ export function planPublication(
           };
         case "folder": {
           const path = folder ? `${folder}/${entry.folder}` : entry.folder;
+          if (path === "de" && manifest.de) {
+            report("manifest/reserved-folder", `${entry.location}: docs/public/de/ holds translations.`);
+          }
           if (path === ASSETS_FOLDER) {
             report(
               "manifest/reserved-folder",
@@ -169,6 +174,23 @@ export function planPublication(
 
   const navigation = visit(manifest.entries, "");
 
+  // Only siblings of listed pages can be translations. Resolve both languages
+  // in one pass so relative links can cross locales and use shared assets.
+  if (manifest.de) {
+    for (const page of pages.slice()) {
+      const sourcePath = `${PUBLIC_DIRECTORY}/de/${page.publicPath}`;
+      if (!files.get(sourcePath) && page.publicPath !== "index.md") continue;
+      const translation = {
+        sourcePath,
+        publicPath: page.publicPath,
+        url: localizedPath("de", page.url),
+        label: page.label ? manifest.de.labels.get(page.label) : undefined,
+      };
+      checkSourceFile(translation, "manifest.de", files, report);
+      pages.push(translation);
+    }
+  }
+
   if (!pages.some((page) => page.publicPath === "index.md")) {
     report(
       "manifest/missing-index",
@@ -184,6 +206,7 @@ export function planPublication(
       product,
       title: manifest.title,
       description: manifest.description,
+      ...(manifest.de && { de: manifest.de }),
       pages,
       navigation,
     },

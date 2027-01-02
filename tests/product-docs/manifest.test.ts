@@ -23,6 +23,19 @@ const specExample = {
 };
 
 describe("parseManifest", () => {
+  it.each([
+    [null, "manifest/invalid-type"],
+    [{}, "manifest/missing-key"],
+    [{ description: "Blätter", pages: [] }, "manifest/unknown-key"],
+    [{ description: "Blätter", labels: [] }, "manifest/invalid-type"],
+    [{ description: "Blätter", labels: { Start: "A\nB" } }, "manifest/invalid-text"],
+    [{ description: "Blätter", labels: { "A\nB": "Start" } }, "manifest/invalid-text"],
+  ] as const)("validates German navigation metadata %j", (de, code) => {
+    const result = parseManifest(JSON.stringify({ ...specExample, de }));
+    expect(codes(result)).toEqual([code]);
+    expect(messages(result)).toContain("manifest.de");
+  });
+
   it("accepts the specification example", () => {
     const result = parseManifest(JSON.stringify(specExample));
 
