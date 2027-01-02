@@ -17,7 +17,8 @@ pnpm dev
 and access to github.com the first time.
 
 Open [localhost:3000](http://localhost:3000).
-You should see the documentation home page with one card per product.
+The home page links to the first Sheetsmith worksheet, installation, topic
+guides and any other pinned products.
 
 ## Edit a page
 
@@ -48,6 +49,8 @@ Each product repository is the source of truth for its user documentation.
 Site configuration belongs in this repository.
 [The specification](docs/specs/product-documentation.md) describes what a
 product repository provides and how the site publishes it.
+See the [English and German documentation proposal](docs/specs/internationalization.md)
+for a possible extension of the import and routing.
 
 ## Pin a product
 

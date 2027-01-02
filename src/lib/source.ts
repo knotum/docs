@@ -3,6 +3,7 @@ import { loader } from "fumadocs-core/source";
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { z } from "zod";
+import { healthReport } from "./health";
 import { docsRoute } from "./shared";
 
 // `content/docs` is generated from the pinned product documentation by
@@ -55,7 +56,8 @@ export const source = loader(docs.toFumadocsSource(), {
 });
 
 /** The products of the site: the root folders of the page tree. */
-export function getProducts(): { name: string; description?: string; url: string }[] {
+export function getProducts() {
+  const { products } = healthReport();
   return source.getPageTree().children.flatMap((node) => {
     if (node.type !== "folder" || !node.root) return [];
     const url = productEntryUrl(node);
@@ -63,6 +65,8 @@ export function getProducts(): { name: string; description?: string; url: string
 
     return [
       {
+        children: node.children,
+        version: products.find((pin) => pin.repository.endsWith(url))?.version,
         name: typeof node.name === "string" ? node.name : "",
         description: typeof node.description === "string" ? node.description : undefined,
         url,

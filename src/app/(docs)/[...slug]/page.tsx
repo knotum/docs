@@ -1,4 +1,5 @@
-import { source } from "@/lib/source";
+import { ProductLabel } from "@/components/product-label";
+import { getProducts, source } from "@/lib/source";
 import {
   DocsBody,
   DocsDescription,
@@ -19,11 +20,13 @@ export default async function Page(props: PageProps<"/[...slug]">) {
   if (!page) notFound();
 
   const { body: MDX, toc } = await page.data.load();
+  const product = getProducts().find((item) => item.url === `/${params.slug[0]}`);
   const markdownUrl = `${page.url}.md`;
   const { repository, commit, path } = page.data.source;
 
   return (
     <DocsPage toc={toc} full={page.data.full}>
+      {product && <ProductLabel name={product.name} version={product.version} />}
       {/* The import removes the H1 from the body and keeps its anchor here. */}
       <DocsTitle id={page.data.titleId || undefined}>{page.data.title}</DocsTitle>
       <DocsDescription className="mb-0">

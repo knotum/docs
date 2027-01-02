@@ -11,6 +11,8 @@ export default defineConfig({
     remarkCodeTabOptions: false,
     remarkNpmOptions: false,
     rehypeCodeOptions: {
+      // The default dark theme renders comments too dimly on navy.
+      themes: { light: "github-light", dark: "github-dark-default" },
       fallbackLanguage: "text",
       tab: false,
       // A code example is shown as written: no comment in it and no word

@@ -19,6 +19,8 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
         title,
         description: title === appName ? undefined : page.data.description,
         site: appName,
+        primaryColor: "#ff6a45",
+        primaryTextColor: "#faf6f0",
       });
       // The image is drawn while the body is read.
       return new Response(await image.arrayBuffer(), { headers: image.headers });
