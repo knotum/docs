@@ -1,126 +1,113 @@
 # English and German documentation
 
-**Proposal for Sheetsmith, pending review.** Keep English as the default. Add
-a visible **English / Deutsch** selector that opens the same guide in the other
-language. A shared link should show the same language to everyone.
+English pages keep the URLs shipped with Sheetsmith v0.1.0. German pages use
+the same slugs under `/de`. The URL decides the language, so a link opens the
+same page for everyone regardless of browser settings. URLs starting with
+`/en` redirect to their unprefixed form.
 
-| Resource | English (unchanged) | German |
+| Resource | English | German |
 | --- | --- | --- |
 | Home | `/` | `/de` |
 | First worksheet | `/sheetsmith` | `/de/sheetsmith` |
 | Commands | `/sheetsmith/commands` | `/de/sheetsmith/commands` |
 | Markdown | `/sheetsmith/commands.md` | `/de/sheetsmith/commands.md` |
 | Product index | `/sheetsmith/llms.txt` | `/de/sheetsmith/llms.txt` |
+| All guides | `/llms-full.txt` | `/de/llms-full.txt` |
 
-This preserves links shipped with v0.1.0. Use the same slugs for both
-languages. Translate titles, descriptions, navigation labels, examples and UI
-copy. Keep CLI flags, YAML keys and literal output accurate. The worksheet
-language (`--lang de` or `--lang en`) remains independent of the site language.
+Both home pages are always available. The language switch on a guide opens
+its counterpart at the same pin. It drops the fragment because translated
+headings have different IDs. Each page has a canonical URL. Translated
+pairs link to one another through `hreflang`.
 
-## Keeping both languages current
+## Add German guides to a product
 
-Finish the feature first. Before handing a PR over as ready, review the
-whole diff against its base, including changes made earlier in the branch.
-Drafts can stay open while the behaviour is still changing.
-
-Keep the rule in Sheetsmith's root `AGENTS.md` for both Codex and Claude Code.
-If a project `CLAUDE.md` is added, import `@AGENTS.md` there. Keep the
-writing conventions and bilingual glossary in `docs/dev/writing.md`.
-This workflow uses the existing review process and requires no separate
-skill, CI changes or new merge checks.
-
-When German guides are introduced, extend the existing English-only rule
-to allow German guides and navigation labels alongside German fixtures.
-Add the following to the handoff instructions in `AGENTS.md`.
-
-> Before handoff, review the full PR diff for changes a user can observe.
-> Update affected English and German guides, CLI help and examples together.
-> Follow `docs/dev/writing.md` and try changed examples. In the handoff,
-> name the pages you checked or briefly explain why the docs still apply.
-> Flag any translation or verification still outstanding.
-
-For example, a new CLI flag calls for a check of the help text, the commands
-reference in both languages and any affected tutorial. An internal refactor
-with unchanged behaviour can be covered by one sentence in the handoff.
-Reviewers compare both guides with the shipped behaviour. A missing update
-will not automatically block a merge.
-
-## One navigation tree
-
-Extend the [publication contract](product-documentation.md) in a separate
-change. Keep the existing English files and manifest in the product repository.
-Use one manifest for page selection, order and grouping. Keep the German
-guides under `docs/public/de/` at the same relative paths as the originals.
+Keep the English files in `docs/public/`. Add the German files at the same
+relative paths under `docs/public/de/`. Use one commit and one
+[manifest](product-documentation.md#navigation-and-urls) for both languages.
 
 ```text
 docs/public/
   manifest.json
   index.md
-  install.md
+  commands.md
   assets/
   de/
     index.md
-    install.md
+    commands.md
 ```
 
-Read both languages from **one pinned commit**. Use each guide's first H1
-as its default navigation label. Extend the manifest with optional German
-labels for groups, folders, product descriptions and explicit title overrides.
-Reserve `de/` within the source tree only for products opting in. Reuse shared
-assets at `/sheetsmith/assets/…` and validate links and heading fragments
-against the actual destination language. Source links must identify the
-translated file at the pin.
+Add a `de` object to the manifest. The product name stays the same. Supply
+a German description and a map from the exact English navigation labels to
+their German equivalents.
 
-## Implementation in this repository
+```json
+{
+  "title": "Sheetsmith",
+  "description": "Create printable worksheets from YAML.",
+  "de": {
+    "description": "Erstelle druckfertige Arbeitsblätter aus YAML.",
+    "labels": {
+      "Getting started": "Erste Schritte",
+      "Reference": "Referenz"
+    }
+  },
+  "pages": [
+    { "page": "index.md", "title": "Getting started" },
+    { "group": "Reference", "pages": ["commands.md"] }
+  ]
+}
+```
 
-1. **Import.** Teach the importer and generator in `src/lib/product-docs/`
-   to validate each locale and emit `content/docs/{en,de}/sheetsmith/…`
-   with its own `meta.json`. Use the Fumadocs directory parser because a
-   period is already valid in a page name. Keep the current pin format and
-   support products with English only.
-2. **Routes.** Reserve `de` and `en` as product prefixes. Move the UI layouts
-   and pages under `app/[lang]/`. Follow the
-   [Fumadocs Next.js guide](https://fumadocs.dev/docs/next/internationalization)
-   with this [configuration](https://fumadocs.dev/docs/headless/internationalization/config).
+- The `pages` array selects and orders both sets of guides. A German file
+  without a listed English counterpart stays unpublished. With `de` present,
+  `de/index.md` is required and `de/` is reserved for translations.
+- Each guide supplies its own H1. The optional `labels` map translates
+  explicit page titles in the sidebar, group names and folder titles.
+  A missing override uses the German H1 for a page and the original label
+  for a group or folder.
+- Link to another German page with a relative link such as
+  `commands.md#programmversion-prüfen`, using the actual destination heading. From
+  `de/index.md`, link to a shared asset with `../assets/example.yaml`.
+  Both languages use the same published asset URL.
+- A missing translation has no switch, German route, search entry or
+  export. Link explicitly to an English guide when needed and label the
+  link as English. Empty groups and folders disappear from navigation.
 
-   ```ts
-   const i18n = defineI18n({
-     languages: ["en", "de"],
-     defaultLanguage: "en",
-     hideLocale: "default-locale",
-     parser: "dir",
-     fallbackLanguage: null,
-   });
-   ```
+When the pin only contains English, as in Sheetsmith v0.1.0, the German
+home page identifies the guides as English and links to their existing
+URLs. If no product has German guides, it offers English search and says so.
+A release containing the translations enables the German guides when
+its [pin is updated](../../README.md#pin-a-release).
 
-   Compose locale handling with `src/proxy.ts`. Include the root path,
-   handle Markdown negotiation before HTML rewrites and exempt static
-   assets, health, search, OG and export endpoints. Extend the explicit
-   rewrites in `next.config.mjs` to cover German exports.
-3. **UI and search.** Pass the locale to the source loader, page lookup,
-   tree, metadata and OG generation. Update product entry matching to
-   account for the prefix. Keep landing page copy in a small dictionary
-   and select icons using stable keys. Supply Fumadocs UI translations via
-   `RootProvider`. Set HTML `lang`, self-canonical URLs and reciprocal
-   `hreflang` links for translated pairs. Drop fragments on language
-   changes unless the target heading exists. Use the locale-aware built-in
-   search with `createFromSource`.
-4. **Exports.** Generate German Markdown, product and site `llms.txt` and
-   `llms-full.txt` under `content/export/de/`. Keep English exports at
-   their existing paths. Check the absolute URLs and language of each index.
+## Maintain both languages
 
-## Rollout and acceptance
+Finish the feature first if it is still changing. Before handoff, review
+the entire diff against the target branch. Update affected guides, help
+and examples together. Name the pages checked in the PR or explain why
+the existing copy still applies. Flag gaps while the change is a draft.
 
-Start with a bilingual fixture, then preview the landing page, getting started,
-installation and first lesson with a local Sheetsmith pin. In preview, label
-links to untranslated material as English and point to the original URL.
-A missing German page should return 404 and stay out of German search and
-exports. For English-only products, offer the English entry explicitly.
+Codex and Claude Code share the rule in each repository's `AGENTS.md`.
+`CLAUDE.md` imports it. Sheetsmith keeps the glossary and writing conventions
+in `docs/dev/writing.md`. English is the starting point for guide edits.
+Translate explanations and preserve literal output, flags, filenames and
+YAML keys. The language of a worksheet is a separate choice.
 
-Enable the public switch for Sheetsmith once all **13 pages at v0.1.0**
-(or the full set at the selected pin) have been reviewed. In the local
-preview, check the routes in both languages, Markdown negotiation, source
-links, indexes and locale-specific search. Test switching from a deep link
-and navigating back on mobile. Compare existing English
-exports before and after the migration, and verify that `Accept-Language: de`
-leaves an English URL in English.
+## Verify the site
+
+Use a [local pin](../../README.md#build-with-a-local-commit) to preview a
+product change. Check the release pin separately and restore it before
+committing the site changes.
+
+1. Open both home pages and a deep link. Switch languages and go back on
+   mobile. Check the heading, sidebar, search results and pinned source.
+2. Compare Copy Markdown with the explicit `.md` URL and the response to
+   `Accept: text/markdown`. Check the absolute links and fragments in both
+   the product and site indexes and their full texts.
+3. For an English-only pin, verify that German guide URLs return 404 and
+   the German home page still opens the English guides.
+
+The two route trees in `src/app/(en)/` and `src/app/de/` share the UI in
+`src/app/_shared/`. Edit the home page copy in `home.tsx` and the Fumadocs
+translations in `src/lib/i18n.ts`. The importer generates separate navigation
+and exports for each language. English paths stay unchanged and German
+files live under `content/docs/de/` and `content/export/de/`.

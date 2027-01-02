@@ -1,4 +1,13 @@
-# Fumadocs
+# Knotum Docs
+
+Before handing over a change, review the whole diff against the target branch. Check both English
+and German for changes to reader-facing text, navigation, search and links. Name the pages checked
+or explain why the current text still applies. Flag any gaps while the change is a draft.
+
+Keep product guides in the product repository. Follow the [language guide](docs/specs/internationalization.md)
+and verify the published pin separately from any local preview. Leave generated content out of commits.
+
+## Fumadocs
 
 This site is built with [Fumadocs](https://fumadocs.dev) on Next.js. The APIs and conventions of Fumadocs may differ from your training data, so check its docs for the task at hand:
 
